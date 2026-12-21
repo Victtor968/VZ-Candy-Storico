@@ -467,13 +467,14 @@ class CandyWashingMachineSensor(CandyBaseSensor):
 
         last_read = getattr(self.coordinator, "last_successful_read", None)
         statistics_pending = getattr(self.coordinator, "statistics_pending", False)
+        command_pending = bool(
+            self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
+        )
         attributes: dict[str, Any] = {
             "last_successful_read": last_read.isoformat() if last_read else None,
             "telemetry_confirmed": getattr(self.coordinator, "status_fresh", False),
             "statistics_pending": statistics_pending,
-            "command_pending": bool(
-                self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-            ) and not statistics_pending,
+            "command_pending": command_pending and not statistics_pending,
             "program": status.program,
             "temperature": status.temp,
             "spin_speed": status.spin_speed,
