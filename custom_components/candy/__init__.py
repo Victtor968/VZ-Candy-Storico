@@ -27,6 +27,7 @@ from homeassistant.util import dt as dt_util
 
 from .client import (
     CandyClient,
+    CandyStatisticsPrepareRejected,
     CandyStatusNotReady,
     get_dishwasher_command_builder,
     get_dryer_command_builder,
@@ -401,6 +402,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         use_encryption,
         interface_type,
         remaining_time_in_minutes=remaining_time_in_minutes,
+        strict_legacy_statistics_prepare=remaining_time_in_minutes,
     )
 
     @callback
@@ -629,6 +631,16 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                             )
                     last_known_statistics = stats
                     return stats
+            except CandyStatisticsPrepareRejected as err:
+                # The appliance answered the preparation request; this does not
+                # invalidate a still-fresh, independently confirmed status read.
+                # Never advance the telemetry timestamp or fabricate counters.
+                if last_known_statistics is not None:
+                    _LOGGER.warning(
+                        "Statistics preparation rejected; returning last known value."
+                    )
+                    return last_known_statistics
+                raise UpdateFailed(str(err)) from err
             except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as err:
                 coordinator.status_confirmed = False
                 if last_known_statistics is not None:
@@ -678,7 +690,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             UNIQUE_ID_WASH_DRY_TOTAL_CYCLES.format(config_entry.entry_id),
         )
         if (
-            stats_coordinator.last_update_success
+            remaining_time_in_minutes
+            or stats_coordinator.last_update_success
             or stats_entity_id is not None
             or dry_stats_entity_id is not None
         ):
