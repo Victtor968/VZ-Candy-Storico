@@ -21,6 +21,7 @@ from custom_components.candy.const import (
     DATA_KEY_STATS_COORDINATOR,
     MAINTENANCE_FULL_CHECKUP_THRESHOLD,
     MODE_FULL_CONTROL,
+    UNIQUE_ID_WASH_START_BUTTON,
     UNIQUE_ID_WASH_TOTAL_CYCLES,
 )
 
@@ -308,6 +309,29 @@ async def test_reset_when_stats_and_sensor_unavailable_preserves_baseline(
 
     # Baseline is preserved at previous value (348), avoiding corruption to 0
     assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 348
+
+
+async def test_start_button_unavailable_after_failed_update(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+):
+    """Never expose normal wash-start controls after a failed coordinator update."""
+    entry = await _init(hass, aioclient_mock, _MAINTENANCE_CONFIG)
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "button", DOMAIN, UNIQUE_ID_WASH_START_BUTTON.format(entry.entry_id)
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state != "unavailable"
+
+    coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR]
+    coordinator.last_update_success = False
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "unavailable"
+
+    coordinator.last_update_success = True
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state != "unavailable"
 
 
 async def test_reset_button_available_when_offline(
