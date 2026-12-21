@@ -449,10 +449,9 @@ class CandyWashingMachineSensor(CandyBaseSensor):
 
     @property
     def native_value(self) -> StateType:
-        if (
-            self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-            and not getattr(self.coordinator, "statistics_pending", False)
-        ):
+        if self.hass.data[DOMAIN][self.config_id].get(
+            DATA_KEY_WRITE_PENDING, 0
+        ) and not getattr(self.coordinator, "statistics_pending", False):
             return "Sending command"
         status = cast(WashingMachineStatus, self.coordinator.data)
         return str(status.machine_state)
