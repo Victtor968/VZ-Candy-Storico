@@ -587,10 +587,8 @@ class WashProgramSelect(CandyWashSelectBase):
 
     @property
     def current_option(self) -> str | None:
-        if self._current_option is not None:
-            if self._current_option in self.options:
-                return self._current_option
-            self._current_option = None
+        if self._current_option is not None and self._current_option in self.options:
+            return self._current_option
         prog = self._current_program()
         if prog is not None:
             name = self._program_name(prog)
@@ -631,8 +629,23 @@ class WashProgramSelect(CandyWashSelectBase):
                 return {"duration_minutes": duration}
         return None
 
+    def _handle_coordinator_update(self) -> None:
+        # A filter change can remove a selected downloadable program. Reset
+        # its dependent controls before publishing the replacement selection.
+        if (
+            self._current_option is not None
+            and self._current_option not in self.options
+        ):
+            self._current_option = self.current_option
+            self._apply_selected_program(self._current_option)
+        super()._handle_coordinator_update()
+
     async def async_select_option(self, option: str) -> None:
         self._current_option = option
+        self._apply_selected_program(option)
+        self.async_write_ha_state()
+
+    def _apply_selected_program(self, option: str | None) -> None:
         lang = self.config_entry.data.get(
             CONF_KEY_PROGRAM_LANGUAGE, self.hass.config.language
         )
@@ -663,10 +676,12 @@ class WashProgramSelect(CandyWashSelectBase):
                 if self._dry_select is not None:
                     self._dry_select.update_for_program(selected)
             else:
+                self._temp_select.update_for_program(None)
+                self._spin_select.update_for_program(None)
+                self._soil_select.update_for_program(None)
                 self._description_sensor.reset_for_standard_program(None)
                 if self._dry_select is not None:
                     self._dry_select.update_for_program(None)
-        self.async_write_ha_state()
         self._temp_select.async_write_ha_state()
         self._spin_select.async_write_ha_state()
         self._soil_select.async_write_ha_state()
