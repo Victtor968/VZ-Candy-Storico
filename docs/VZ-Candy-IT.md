@@ -1,6 +1,6 @@
 # VZ-Candy — Guida italiana
 
-> **Stato del progetto: sviluppo e collaudo.** Questa guida riguarda il ramo `develop` e non annuncia una release stabile. La build iniziale deriva da Candy Simply-Fi 1.8.0 (commit `3da115a2`); la nuova build di sviluppo per il secondo collaudo è il commit `e88c73b`.
+> **Stato del progetto: sviluppo e collaudo.** Questa guida riguarda il ramo `develop` e non annuncia una release stabile. La build iniziale deriva da Candy Simply-Fi 1.8.0 (commit `3da115a2`); il collaudo hardware successivo è stato effettuato con la build `e88c73b`. Le correzioni ulteriori sono in verifica sul ramo `develop`.
 
 VZ-Candy è un fork indipendente di [bigmoby/home-assistant-candy](https://github.com/bigmoby/home-assistant-candy), per Home Assistant. Conserva la licenza MIT e il dominio `candy`, così da mantenere la compatibilità con le configurazioni esistenti. Non è un prodotto ufficiale Candy, Hoover o Haier.
 
@@ -10,7 +10,7 @@ Il fork nasce per mantenere sotto controllo le correzioni, verificare gli aggior
 
 | Modello | Interfaccia | Stato del collaudo |
 | --- | --- | --- |
-| Candy CBDO485TWME/1-S | `3D_DUAL` | Avvio remoto e residuo verificati su hardware reale; collaudo completo in corso |
+| Candy CBDO485TWME/1-S | `3D_DUAL` | Avvio, residuo, fine ciclo, programmi aggiuntivi e arresto verificati su hardware reale |
 | Altri modelli Simply-Fi | Diverse | Compatibilità ereditata dall'originale; non ricollaudata integralmente nel fork |
 
 La prova hardware è stata eseguita con Home Assistant 2026.12.2. Non equivale a una certificazione di compatibilità con tutti i modelli, firmware o versioni di Home Assistant. Per altre famiglie fare riferimento alla [matrice originale](../README.md#compatibility-note).
@@ -24,7 +24,8 @@ La prova hardware è stata eseguita con Home Assistant 2026.12.2. Non equivale a
 
 - Letture riuscite tracciate separatamente dalla cache tramite `last_successful_read` e `telemetry_confirmed`; comandi lavatrice rifiutati anche quando la conferma ha più di 90 secondi.
 - Polling di 20 secondi durante il ciclo per il modello CBDO485TWME/1-S; intervallo ordinario di 60 secondi per gli altri casi, con gestione offline ereditata dall'integrazione.
-- Lettura delle statistiche distinta dall'invio di un comando: il blocco viene rilasciato e il coordinatore notificato anche in caso di errore, poi viene richiesta una nuova lettura.
+- Lettura delle statistiche distinta dall'invio di un comando: il blocco viene rilasciato e i listener notificati anche in caso di errore. Non viene forzata una lettura supplementare: una lettura saltata o un errore invalidano la conferma, il polling normale la ripristina. I pulsanti restano bloccati durante le statistiche.
+- La risposta esatta `NO GET` è trattata come telemetria temporaneamente indisponibile, non come prova di spegnimento né lettura confermata. Gli errori di connessione dei comandi producono un messaggio Home Assistant; non si inviano automaticamente comandi duplicati.
 - Costruzione di `DeviceInfo` tramite argomenti del costruttore, senza la sintassi da dizionario deprecata in HA 2026.12. Il timestamp della lettura reale è escluso dagli attributi registrati dal Recorder.
 
 ## 2. Installazione e aggiornamenti
@@ -61,9 +62,10 @@ Il controllo remoto deve essere abilitato fisicamente dalla lavatrice, secondo l
 
 1. Preparare il cestello, chiudere l'oblò e verificare acqua e alimentazione.
 2. Selezionare il programma e i parametri disponibili: temperatura, centrifuga, ritardo e, dove supportata, asciugatura.
-3. Controllare che la telemetria sia recente e che il pulsante di avvio risulti disponibile. Confermare l'avvio solo dopo aver verificato il programma.
-4. Durante il ciclo verificare lo stato, la fase e il tempo residuo. Le impostazioni non modificabili devono risultare indisponibili; il comando di arresto è proposto se consentito dalla macchina.
-5. Attendere la conclusione effettiva del ciclo prima di preparare un nuovo lavaggio. Se il controllo remoto viene disattivato, riabilitarlo dal pannello quando necessario.
+3. Per consultare i cicli supplementari, attivare **Programmi aggiuntivi** (denominazione originale: NFC). Il selettore dei programmi mostra le ricette associate a un programma base supportato. Non è necessario avvicinare il telefono per il comando Wi-Fi. La durata effettiva è restituita dalla lavatrice, non garantita dalla descrizione del catalogo.
+4. Controllare che la telemetria sia recente e che il pulsante di avvio risulti disponibile. Confermare l'avvio solo dopo aver verificato il programma.
+5. Durante il ciclo verificare lo stato, la fase e il tempo residuo. Le impostazioni non modificabili devono risultare indisponibili; il comando di arresto è proposto se consentito dalla macchina.
+6. Attendere la conclusione effettiva del ciclo prima di preparare un nuovo lavaggio. Se il controllo remoto viene disattivato, riabilitarlo dal pannello quando necessario.
 
 Il residuo è una stima generata dall'elettrodomestico, non un timer locale che diminuisce obbligatoriamente ogni 60 secondi. L'aggiornamento dipende dalla frequenza di interrogazione, dalle fasi del programma e dalla risposta del firmware. In caso di dati obsoleti aggiornare lo stato, senza ripetere alla cieca un comando già inviato.
 
@@ -75,7 +77,7 @@ La plancia utilizzata nel collaudo è una configurazione Lovelace separata dall'
 - disponibilità di avvio/arresto, controllo remoto e indicazione di dato HA non recente;
 - selettori e opzioni native compatibili con il programma;
 - pulsanti condizionali con conferma esplicita;
-- aggiornamento manuale dello stato e monitoraggio automatico;
+- aggiornamento manuale dello stato e monitoraggio di recupero opzionale;
 - assorbimento e consumi rilevati da una presa con misurazione elettrica indipendente.
 
 I sensori di potenza e gli identificativi delle entità sono specifici dell'installazione, non fanno parte del pacchetto Candy. I template della plancia personalizzata non sono ancora distribuiti con il fork. Si possono utilizzare come punto di partenza gli [esempi originali](../dashboard/README.md), adattandoli alle entità effettive e alla lingua. Non confondere l'ora di aggiornamento dell'entità HA con una prova autonoma di comunicazione riuscita.
@@ -88,31 +90,31 @@ I sensori di potenza e gli identificativi delle entità sono specifici dell'inst
 - Non pubblicare IP o MAC privati, seriali, credenziali, chiavi di cifratura, token, configurazioni complete o log non verificati. Non esporre l'API locale dell'elettrodomestico a Internet.
 - Segnalare problemi specifici del fork su [GitHub](https://github.com/Victtor968/VZ-Candy/issues), se la funzione Issues è abilitata. Allegare solo dati necessari e anonimizzati.
 
-## 6. Piano di collaudo prima della prima release
+## 6. Collaudo prima della prima release
 
-| Prova | Stato |
+| Prova | Esito |
 | --- | --- |
-| Controllo integrità dei file, backup e `ha core check` | Superato |
-| Avvio e riavvio HA con build di sviluppo | Superato |
-| Conversione unità del residuo: 6 scenari isolati | Superato |
-| Disponibilità comandi: 16 combinazioni isolate; 15 invii rifiutati | Superato |
-| Selezione modello/interfaccia: 6 scenari isolati | Superato |
-| Programma Rapid 14, 30 °C, 800 giri/min, senza asciugatura | Avvio verificato |
-| Aggiornamento residuo e confronto col display (12 min) | Verificato durante il ciclo |
-| Passaggio automatico da lavaggio a risciacquo | Verificato |
-| Fine ciclo e residuo finale (0 min) | Verificato dopo aggiornamento manuale |
-| Rilevamento automatico tempestivo della fine ciclo e ripristino dello stato/comandi | Primo ciclo non superato; secondo collaudo in corso |
-| Regressioni isolate su polling, freschezza, timeout, statistiche, pulsanti e DeviceInfo (12 prove) | Superate |
-| Verifica integrità dell'archivio e riavvio HA della build e88c73b | Superata |
-| Arresto e nuovo avvio su hardware reale | Da eseguire |
-| Perdita/ripristino della comunicazione, senza bypass delle protezioni | Da eseguire |
-| Suite completa di test HA, lint, validazione e distribuzione HACS | Da eseguire |
+| Integrità dei file, backup, controllo configurazione e riavvio HA della build e88c73b | Superata |
+| Conversione unità del residuo e selezione del modello | Superata in test isolati |
+| Protezioni dei comandi su telemetria obsoleta | Superate in test isolati e osservate in HA |
+| Primo Rapid 14: avvio e confronto con display (12 min) | Avvio superato; ritardo a fine ciclo rilevato |
+| Secondo Rapid 14: 30 °C, 800 giri/min, senza asciugatura | Avvio e fine automatica superati |
+| Polling automatico durante il ciclo e residuo decrescente senza refresh manuale | Superato sul secondo ciclo |
+| Fine ciclo `Finished`, fase Fine, residuo 0 min | Superata (con transizione automatica) |
+| Notifica di fine lavaggio | Traccia HA: trigger e servizio eseguiti; ricezione sul dispositivo non confermata |
+| Selezione e avvio programma aggiuntivo Sport – Costumi e Bikini | Superato al secondo tentativo; primo tentativo fallito prima della connessione HTTP |
+| Arresto del programma aggiuntivo durante il risciacquo | Superato; stato Idle, fase Arrestato, comandi aggiornati e assorbimento in standby |
+| Regressioni isolate su polling, timeout, statistiche, pulsanti e DeviceInfo (18 prove) | Superate |
+| Suite GitHub Actions | In verifica: 1599 test raccolti nel run 4, regressioni individuate e nuove verifiche in corso |
+| Installazione della nuova build candidata, verifica post-riavvio e migrazione HACS | Da completare |
 
-**Esito della prova reale Rapid 14:** avvio confermato; residuo da 14 a 12 minuti, con 12 minuti confermati anche sul display fisico; successivo passaggio al risciacquo. Il residuo è rimasto a 8 minuti per alcuni minuti e la lettura manuale ha riportato 5 minuti, poi il monitoraggio automatico ha aggiornato a 4. Al termine fisico del lavaggio la plancia riportava ancora 4 minuti. Dopo una lettura manuale il sensore ha restituito 0 minuti e la fase `Fine`, ma lo stato generale mostrava `Sending command` e i pulsanti di avvio/arresto erano indisponibili. Il riscontro indipendente dell'assorbimento in standby è coerente con la fine del ciclo. Occorre distinguere tempi di polling, risposta del dispositivo e traduzione/mappatura dello stato; non si attribuisce ancora una causa al difetto. Da verificare anche la localizzazione di `Last rinse` e `Sending command`.
+**Diagnosi della prova iniziale:** la preferenza di sistema HA `pref_disable_polling` era attiva (polling disabilitato); l'automazione locale interrogava il dispositivo ogni tre minuti. Il polling nativo è ora riabilitato; il monitor esterno interviene solo quando il ciclo/assorbimento indica attività e la lettura manca da almeno 45 secondi. Nel secondo Rapid 14 sono state osservate letture reali circa ogni 20–22 secondi, anche con residuo invariato. Il passaggio automatico a `Finished`, il residuo 0 e la fase Fine sono stati osservati in plancia.
 
-**Diagnosi e secondo collaudo:** la preferenza di sistema HA `pref_disable_polling` era attiva (polling disabilitato), mentre l'automazione locale interrogava il dispositivo ogni tre minuti. Il polling nativo è ora riabilitato; il monitor esterno interviene solo quando il ciclo/assorbimento indica attività e la lettura manca da almeno 45 secondi. Nel secondo ciclo sono state osservate letture reali automatiche anche a residuo invariato. Il completamento del ciclo resta da verificare. Durante il risveglio sono stati registrati una risposta transitoria `NO GET` e un codice di errore 255 non riconosciuto; la comunicazione è poi ripresa autonomamente. Non si presume che questi codici siano innocui su tutti i firmware.
+**Programmi aggiuntivi e arresto:** l'interruttore espone le ricette riconosciute dal catalogo senza avviare alcun ciclo autonomamente. Il programma Sport – Costumi e Bikini, descritto come breve, ha restituito un tempo iniziale di 49 minuti, 30 °C e 900 giri/min. Il primo invio ha prodotto un errore di connessione TCP; dopo una nuova lettura confermata il secondo avvio è riuscito. L'arresto durante il risciacquo, con 18 minuti residui, è stato confermato dal passaggio a Idle e dalla riduzione dell'assorbimento fino allo standby. Non è stata verificata la conclusione naturale di quel programma supplementare.
 
-I test isolati non sostituiscono la suite completa. Le GitHub Actions sono inizialmente disabilitate nel fork. Prima di pubblicare: revisionare i workflow, attivare ed eseguire i controlli previsti, correggere gli esiti negativi e verificare gli avvisi di compatibilità HA (tra cui l'API DeviceInfo deprecata e un programma scaricabile non associato al catalogo). Non generare tag di release fino al completamento del collaudo.
+**Controlli e limiti:** la risposta di risveglio `NO GET` è ora gestita senza inventare uno stato. Il codice di errore 255 osservato una volta e la ricetta `NEW_CLOTHES` non associata a un programma base restano da documentare sul firmware: non sono rimappati né dichiarati innocui senza riscontro. La centrifuga fisica è stata osservata mentre l'indicatore di fase riportava ancora Lavaggio; il significato dei valori di fase deve essere verificato ulteriormente, senza introdurre deduzioni arbitrarie. Si mantiene la compatibilità ereditata con gli altri modelli, senza affermare test fisici su di essi.
+
+**CI sul fork:** GitHub Actions è stata abilitata per il ramo `develop`, usando runner standard del repository pubblico, con permessi di lettura e senza caricamenti Codecov. Hassfest e il controllo dei tipi hanno superato il run 4. Pytest ha raccolto 1599 test e rilevato 8 test non superati: 5 contatori di manutenzione e 3 confronti degli attributi di telemetria del sensore. Sono state introdotte una lettura delle statistiche condivisa tra richieste concorrenti e prove esplicite sugli attributi aggiunti; non sono stati rimossi i controlli preesistenti. Ruff ha segnalato anche import e formattazione. Sono stati aggiunti test di recupero basati sulle interrogazioni pianificate, non solo su refresh forzato. Nel run 8 non risultano più segnalazioni sulle prove dei sensori o del recupero programmato, ma restano sette anomalie sui contatori. Le operazioni finite di manutenzione e aggiornamento post-ciclo sono state pertanto registrate come attività finite di Home Assistant, non come attività permanenti in background. Esito del nuovo run ancora da verificare. La release resta bloccata fino a esiti positivi e verifica della build candidata. Nessun tag è stato pubblicato.
 
 ## 7. Sviluppo, crediti e licenza
 
@@ -122,4 +124,11 @@ Il lavoro di sviluppo rimane in `develop`; il ramo `main` e i tag stabili si agg
 - Fork: [Victtor968/VZ-Candy](https://github.com/Victtor968/VZ-Candy).
 - Licenza: [MIT](../LICENSE.md), mantenendo gli avvisi di copyright e i crediti degli autori originali.
 
-Questa guida è in aggiornamento e verrà rivista insieme al primo changelog di release.
+## 8. Prima release candidata (proposta v1.8.1, non pubblicata)
+
+- Correzione del residuo sul modello verificato e polling nativo più frequente durante il ciclo.
+- Telemetria confermata, protezioni dei comandi e gestione fail-safe delle risposte `NO GET`.
+- Programmi aggiuntivi compatibili e diagnostica dei comandi non confermati.
+- Richieste statistiche esplicite concorrenti sincronizzate; test aggiuntivi per regressioni e recupero.
+
+La versione è una proposta per mantenere l'ordinamento rispetto alla versione 1.8.0 del progetto derivato. Non è stato creato alcun tag e la release resta bloccata fino a suite verde e collaudo reale della build candidata.
