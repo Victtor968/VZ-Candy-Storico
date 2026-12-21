@@ -516,6 +516,7 @@ class WashProgramSelect(CandyWashSelectBase):
         self._type_select = type_select
         self._dry_select = dry_select
         self._current_option: str | None = None
+        self._last_applied_option: str | None = None
 
     def _nfc_enabled(self) -> bool:
         registry = er.async_get(self.hass)
@@ -587,8 +588,10 @@ class WashProgramSelect(CandyWashSelectBase):
 
     @property
     def current_option(self) -> str | None:
-        if self._current_option is not None and self._current_option in self.options:
-            return self._current_option
+        if self._current_option is not None:
+            if self._current_option in self.options:
+                return self._current_option
+            self._current_option = None
         prog = self._current_program()
         if prog is not None:
             name = self._program_name(prog)
@@ -632,9 +635,11 @@ class WashProgramSelect(CandyWashSelectBase):
     def _handle_coordinator_update(self) -> None:
         # A filter change can remove a selected downloadable program. Reset
         # its dependent controls before publishing the replacement selection.
+        # Track the applied option separately: another entity may read
+        # current_option and clear the invalid selection before this callback.
         if (
-            self._current_option is not None
-            and self._current_option not in self.options
+            self._last_applied_option is not None
+            and self._last_applied_option not in self.options
         ):
             self._current_option = self.current_option
             self._apply_selected_program(self._current_option)
@@ -646,6 +651,7 @@ class WashProgramSelect(CandyWashSelectBase):
         self.async_write_ha_state()
 
     def _apply_selected_program(self, option: str | None) -> None:
+        self._last_applied_option = option
         lang = self.config_entry.data.get(
             CONF_KEY_PROGRAM_LANGUAGE, self.hass.config.language
         )
