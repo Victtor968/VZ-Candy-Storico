@@ -28,7 +28,7 @@ from custom_components.candy import (
     SCAN_INTERVAL_RESTING,
     SCAN_INTERVAL_RESTING_DISHWASHER,
 )
-from custom_components.candy.client import CandyStatusNotReady
+from custom_components.candy.client import CandyStatisticsNotReady, CandyStatusNotReady
 from custom_components.candy.client.model import (
     MachineState,
     OvenState,
@@ -617,3 +617,61 @@ async def test_concurrent_statistics_requests_wait_for_one_fresh_read(
         assert fetch.await_count == 1
     assert stats.data.total_cycles == 51
     assert data.get(DATA_KEY_WRITE_PENDING, 0) == 0
+
+
+async def test_statistics_firmware_error_recovers_with_retry(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The real ERROR response is retryable; counters are never fabricated."""
+    entry = await init_integration(
+        hass, aioclient_mock, _STATUS_WASH_IDLE, statistics_response=_STATS_MOCK
+    )
+    client = hass.data[DOMAIN][entry.entry_id]["client"]
+    with (
+        patch.object(client, "fetch_raw_statistics", return_value={"response": "ERROR"}),
+        pytest.raises(CandyStatisticsNotReady),
+    ):
+        await client.fetch_statistics()
+
+    with patch.object(
+        client,
+        "fetch_raw_statistics",
+        side_effect=[
+            {"response": "ERROR"},
+            {"statusCounters": {"Temp0to30": "51"}},
+        ],
+    ) as reads:
+        stats = await client.statistics_with_retry()
+        assert stats.total_cycles == 51
+        assert reads.await_count == 2
+
+
+async def test_statistics_firmware_error_preserves_cache_and_releases_lock(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Persistent ERROR retains real counters and normal polling restores freshness."""
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        _STATUS_WASH_IDLE,
+        statistics_response='{"statusCounters": {"Temp0to30": "51"}}',
+    )
+    data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = data[DATA_KEY_COORDINATOR]
+    statistics = data[DATA_KEY_STATS_COORDINATOR]
+    assert statistics.data.total_cycles == 51
+    previous_read = coordinator.last_successful_read
+
+    with patch.object(
+        data["client"], "fetch_raw_statistics", return_value={"response": "ERROR"}
+    ) as reads:
+        await statistics.async_refresh()
+        assert reads.await_count == 3
+        assert statistics.data.total_cycles == 51
+        assert data.get(DATA_KEY_WRITE_PENDING, 0) == 0
+        assert not coordinator.statistics_pending
+        assert not coordinator.status_fresh
+        assert coordinator.last_successful_read == previous_read
+
+    await coordinator.async_refresh()
+    assert coordinator.status_fresh
