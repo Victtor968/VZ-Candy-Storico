@@ -12,21 +12,25 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import aiohttp
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import (
     DOMAIN,
     SCAN_INTERVAL_ACTIVE,
+    SCAN_INTERVAL_ACTIVE_TESTED_WASHER,
     SCAN_INTERVAL_RESTING,
     SCAN_INTERVAL_RESTING_DISHWASHER,
 )
+from custom_components.candy.client import CandyStatusNotReady
 from custom_components.candy.client.model import (
     MachineState,
     OvenState,
     WineCoolerState,
 )
 from custom_components.candy.const import (
+    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_MAINTENANCE_ENABLED,
     DATA_KEY_COORDINATOR,
@@ -338,6 +342,7 @@ async def test_coordinator_write_pending_inhibits_polling(
     coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR]
     assert coordinator.data.machine_state == MachineState.IDLE
 
+    last_read = coordinator.last_successful_read
     # Set write pending
     hass.data[DOMAIN][entry.entry_id][DATA_KEY_WRITE_PENDING] = 1
 
@@ -351,6 +356,8 @@ async def test_coordinator_write_pending_inhibits_polling(
     assert coordinator.last_update_success
     assert coordinator.data.machine_state == MachineState.IDLE
     assert aioclient_mock.call_count == 0
+    assert coordinator.last_successful_read == last_read
+    assert not coordinator.status_fresh
 
     # Clear write pending
     hass.data[DOMAIN][entry.entry_id][DATA_KEY_WRITE_PENDING] = 0
@@ -458,3 +465,65 @@ async def test_washing_machine_delayed_start_3_strike_timeout(
 
     assert coordinator.data.machine_state == MachineState.OFF
     assert coordinator.update_interval == SCAN_INTERVAL_RESTING
+
+
+async def test_no_get_preserves_cached_state_without_confirming_it(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """An explicit firmware reply is not a network outage or fresh telemetry."""
+    entry = await init_integration(
+        hass, aioclient_mock, _STATUS_WASH_IDLE, statistics_response=_STATS_MOCK
+    )
+    coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR]
+    await coordinator.async_refresh()
+    last_read = coordinator.last_successful_read
+    assert coordinator.status_fresh
+
+    with patch(
+        "custom_components.candy.client.CandyClient.fetch_raw_status",
+        return_value={"response": "NO GET"},
+    ):
+        for _ in range(5):
+            await coordinator.async_refresh()
+            assert coordinator.data.machine_state == MachineState.IDLE
+            assert not coordinator.status_fresh
+            assert coordinator.last_successful_read == last_read
+
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert coordinator.status_fresh
+    assert coordinator.data.machine_state == MachineState.IDLE
+
+
+async def test_no_get_uses_retryable_exception(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The client classifies only the known missing-status reply as retryable."""
+    entry = await init_integration(
+        hass, aioclient_mock, _STATUS_WASH_IDLE, statistics_response=_STATS_MOCK
+    )
+    client = hass.data[DOMAIN][entry.entry_id]["client"]
+    with patch.object(client, "fetch_raw_status", return_value={"response": "NO GET"}):
+        with pytest.raises(CandyStatusNotReady):
+            await client.status()
+
+
+async def test_tested_washer_uses_minutes_and_active_poll_interval(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Scope the faster cadence and minute-based telemetry to the tested model."""
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        _STATUS_WASH_RUNNING.replace('"RemTime": "2700"', '"RemTime": "14"'),
+        statistics_response=_STATS_MOCK,
+        extra_config_data={
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+        },
+    )
+    coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR]
+    await coordinator.async_refresh()
+    assert coordinator.data.remaining_minutes == 14
+    assert coordinator.update_interval == SCAN_INTERVAL_ACTIVE_TESTED_WASHER
+    assert coordinator.status_fresh
