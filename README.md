@@ -1,5 +1,7 @@
 # Candy Home Assistant Component
 
+> 🇮🇹 **VZ-Candy — fork in sviluppo:** [Guida italiana, installazione, diagnostica e piano di collaudo](docs/VZ-Candy-IT.md). Nessuna release stabile del fork è ancora disponibile. Le istruzioni HACS riportate sotto si riferiscono al progetto originale.
+
 [![Run tests](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml/badge.svg)](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml)
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 
