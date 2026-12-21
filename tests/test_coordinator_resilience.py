@@ -628,7 +628,9 @@ async def test_statistics_firmware_error_recovers_with_retry(
     )
     client = hass.data[DOMAIN][entry.entry_id]["client"]
     with (
-        patch.object(client, "fetch_raw_statistics", return_value={"response": "ERROR"}),
+        patch.object(
+            client, "fetch_raw_statistics", return_value={"response": "ERROR"}
+        ),
         pytest.raises(CandyStatisticsNotReady),
     ):
         await client.fetch_statistics()
