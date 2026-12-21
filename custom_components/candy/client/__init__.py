@@ -56,6 +56,10 @@ class CandyStatisticsNotReady(aiohttp.ClientError):
     """The statistics endpoint replied without providing counters."""
 
 
+class CandyStatisticsPrepareRejected(CandyStatisticsNotReady):
+    """The statistics preparation request was explicitly rejected."""
+
+
 _raw_parent_map = json.loads(
     (Path(__file__).parent / "parent_to_program.json").read_text(encoding="utf-8")
 )
@@ -161,6 +165,7 @@ class CandyClient:
         interface_type: str,
         *,
         remaining_time_in_minutes: bool = False,
+        strict_legacy_statistics_prepare: bool = False,
     ):
         self.session = (
             session  # Session is the default HA session, shouldn't be cleaned up
@@ -170,6 +175,7 @@ class CandyClient:
         self.use_encryption = use_encryption
         self.interface_type = interface_type
         self.remaining_time_in_minutes = remaining_time_in_minutes
+        self.strict_legacy_statistics_prepare = strict_legacy_statistics_prepare
         self.is_dishwasher: bool = False
         self._lock = asyncio.Lock()
 
@@ -203,21 +209,23 @@ class CandyClient:
                 raise ValueError(
                     f"HTTP GET {url} failed with status {resp.status}: {text[:200]}"
                 )
-            if self.use_encryption:
-                resp_text = await resp.text()
-                resp_text = resp_text.strip().strip("\x00").strip()
-                if resp_text.startswith("{") and resp_text.endswith("}"):
-                    return _parse_json_safe(resp_text)
-                if self.encryption_key != "":
-                    decrypted_text = decrypt(
-                        self.encryption_key.encode(), bytes.fromhex(resp_text)
-                    )
-                else:
-                    decrypted_text = bytes.fromhex(resp_text)
-                return _parse_json_safe(decrypted_text)
+            return self._decode_response_payload(await resp.text())
 
-            text = await resp.text()
-            return _parse_json_safe(text)
+    def _decode_response_payload(self, text: str) -> dict[str, Any]:
+        """Decode a plaintext or encrypted JSON appliance response."""
+        if self.use_encryption:
+            resp_text = text.strip().strip("\x00").strip()
+            if resp_text.startswith("{") and resp_text.endswith("}"):
+                return _parse_json_safe(resp_text)
+            if self.encryption_key != "":
+                decrypted_text = decrypt(
+                    self.encryption_key.encode(), bytes.fromhex(resp_text)
+                )
+            else:
+                decrypted_text = bytes.fromhex(resp_text)
+            return _parse_json_safe(decrypted_text)
+
+        return _parse_json_safe(text)
 
     async def _fetch_and_decode_endpoint(self, url: str) -> dict[str, Any]:
         """Fetch an endpoint URL with mutual exclusion serialization."""
@@ -242,7 +250,29 @@ class CandyClient:
                         timeout=DEFAULT_CLIENT_TIMEOUT,
                     ) as resp,
                 ):
-                    await resp.read()
+                    if self.strict_legacy_statistics_prepare and resp.status == 200:
+                        try:
+                            reply = self._decode_response_payload(await resp.text())
+                        except ValueError:
+                            # Unknown responses keep the existing legacy behavior.
+                            pass
+                        else:
+                            if (
+                                isinstance(reply, dict)
+                                and reply.get("response") in ("ERROR", "NO GET")
+                                and "statusCounters" not in reply
+                            ):
+                                # On the verified 3D_DUAL washer-dryer, ERROR was
+                                # followed by ERROR again even after 15 seconds.
+                                # Do not keep the transport locked for a rejected
+                                # preparation. The bounded read retry can try again.
+                                raise CandyStatisticsPrepareRejected(
+                                    "Appliance rejected prepareStatistics"
+                                )
+                    else:
+                        await resp.read()
+            except CandyStatisticsPrepareRejected:
+                raise
             except Exception as err:
                 _LOGGER.debug(
                     "prepareStatistics handshake failed or not supported: %s", err
