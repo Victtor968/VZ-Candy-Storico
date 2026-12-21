@@ -20,7 +20,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.typing import StateType
@@ -53,14 +53,11 @@ from .client.model import (
     WineCoolerStatus,
 )
 from .const import (
-    CONF_KEY_BRAND,
     CONF_KEY_CHECKUP_ENABLED,
     CONF_KEY_CHECKUP_LAST_DATE,
     CONF_KEY_CHECKUP_LAST_RESULT,
-    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_DOWNLOADABLE_PROGRAMS,
     CONF_KEY_INTERFACE_TYPE,
-    CONF_KEY_MAC_ADDRESS,
     CONF_KEY_MAINTENANCE_ENABLED,
     CONF_KEY_MAINTENANCE_FILTER_ENABLED,
     CONF_KEY_MAINTENANCE_LAST_FILTER,
@@ -71,7 +68,6 @@ from .const import (
     CONF_KEY_PROGRAM_LANGUAGE,
     CONF_KEY_PROGRAMS,
     CONF_KEY_PURCHASE_DATE,
-    CONF_KEY_SERIAL_NUMBER,
     CONF_KEY_WATER_HARDNESS,
     DATA_KEY_COORDINATOR,
     DATA_KEY_STATS_COORDINATOR,
@@ -80,7 +76,6 @@ from .const import (
     DEVICE_NAME_OVEN,
     DEVICE_NAME_TUMBLE_DRYER,
     DEVICE_NAME_WINE_COOLER,
-    DEVICE_TRANSLATION_KEYS,
     DISHWASHER_HARDNESS_THRESHOLDS_LED,
     DISHWASHER_HARDNESS_THRESHOLDS_SMOOTH,
     DISHWASHER_MAINTENANCE_FILTER_THRESHOLD,
@@ -173,6 +168,7 @@ from .const import (
 )
 from .helpers import (
     cycles_remaining,
+    device_info_for,
     dry_target_label_for_interface,
     get_dishwasher_error_notification_strings,
     get_dryer_error_notification_strings,
@@ -412,28 +408,9 @@ class CandyBaseSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def device_info(self) -> DeviceInfo:
-        brand = self.config_entry.data.get(CONF_KEY_BRAND, "candy")
-        manufacturer = brand.capitalize() if brand else "Candy"
-        info = DeviceInfo(
-            identifiers={(DOMAIN, self.config_id)},
-            name=self.device_name(),
-            translation_key=DEVICE_TRANSLATION_KEYS[self.device_name()],
-            manufacturer=manufacturer,
-            suggested_area=self.suggested_area(),
+        return device_info_for(
+            self.config_entry, self.device_name(), self.suggested_area()
         )
-        if self.config_entry.data.get(CONF_KEY_MAC_ADDRESS):
-            info["connections"] = {
-                (
-                    dr.CONNECTION_NETWORK_MAC,
-                    self.config_entry.data[CONF_KEY_MAC_ADDRESS],
-                )
-            }
-        if self.config_entry.data.get(CONF_KEY_MODE) == MODE_FULL_CONTROL:
-            if self.config_entry.data.get(CONF_KEY_DEVICE_MODEL):
-                info["model"] = self.config_entry.data[CONF_KEY_DEVICE_MODEL]
-            if self.config_entry.data.get(CONF_KEY_SERIAL_NUMBER):
-                info["serial_number"] = self.config_entry.data[CONF_KEY_SERIAL_NUMBER]
-        return info
 
     @abstractmethod
     def device_name(self) -> str:
@@ -447,6 +424,7 @@ class CandyBaseSensor(CoordinatorEntity, SensorEntity):
 class CandyWashingMachineSensor(CandyBaseSensor):
     _attr_translation_key = "washing_machine"
     _attr_name = None
+    _unrecorded_attributes = frozenset({"last_successful_read"})
 
     def __init__(self, coordinator: DataUpdateCoordinator, config_entry: ConfigEntry):
         super().__init__(coordinator, config_entry)
@@ -471,7 +449,10 @@ class CandyWashingMachineSensor(CandyBaseSensor):
 
     @property
     def native_value(self) -> StateType:
-        if self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0):
+        if (
+            self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
+            and not getattr(self.coordinator, "statistics_pending", False)
+        ):
             return "Sending command"
         status = cast(WashingMachineStatus, self.coordinator.data)
         return str(status.machine_state)
@@ -484,7 +465,15 @@ class CandyWashingMachineSensor(CandyBaseSensor):
     def extra_state_attributes(self) -> Mapping[str, Any]:
         status = cast(WashingMachineStatus, self.coordinator.data)
 
+        last_read = getattr(self.coordinator, "last_successful_read", None)
+        statistics_pending = getattr(self.coordinator, "statistics_pending", False)
         attributes: dict[str, Any] = {
+            "last_successful_read": last_read.isoformat() if last_read else None,
+            "telemetry_confirmed": getattr(self.coordinator, "status_fresh", False),
+            "statistics_pending": statistics_pending,
+            "command_pending": bool(
+                self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
+            ) and not statistics_pending,
             "program": status.program,
             "temperature": status.temp,
             "spin_speed": status.spin_speed,
