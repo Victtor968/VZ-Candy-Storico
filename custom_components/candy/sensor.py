@@ -56,6 +56,7 @@ from .const import (
     CONF_KEY_CHECKUP_ENABLED,
     CONF_KEY_CHECKUP_LAST_DATE,
     CONF_KEY_CHECKUP_LAST_RESULT,
+    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_DOWNLOADABLE_PROGRAMS,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_MAINTENANCE_ENABLED,
@@ -607,6 +608,16 @@ class CandyWashProgramSensor(CandyBaseSensor):
         return "mdi:washing-machine"
 
 
+def _is_verified_cbdo_washer(config_entry: ConfigEntry) -> bool:
+    """Identify the exact washer-dryer with verified firmware limitations."""
+    data = config_entry.data
+    return (
+        str(data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper() == "3D_DUAL"
+        and str(data.get(CONF_KEY_DEVICE_MODEL) or "").strip().upper()
+        == "CBDO485TWME/1-S"
+    )
+
+
 class CandyWashCycleStatusSensor(CandyBaseSensor):
     _attr_translation_key = "wash_cycle_status"
 
@@ -624,6 +635,21 @@ class CandyWashCycleStatusSensor(CandyBaseSensor):
     def native_value(self) -> StateType:
         status = cast(WashingMachineStatus, self.coordinator.data)
         return str(status.program_state)
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        if not _is_verified_cbdo_washer(self.config_entry):
+            return {}
+        status = cast(WashingMachineStatus | None, self.coordinator.data)
+        if status is None:
+            return {"physical_phase_reliable": False}
+        # This model reported PrPh=2 (Wash) during confirmed physical
+        # centrifugation. Keep the vendor's state for existing automations,
+        # but distinguish it from a physically verified phase.
+        return {
+            "firmware_phase_code": status.program_state.code,
+            "physical_phase_reliable": False,
+        }
 
     @property
     def icon(self) -> str:
@@ -788,6 +814,14 @@ class CandyWashErrorSensor(CandyBaseSensor, RestoreSensor):
             if error is not None:
                 return error
         return self._restored_state
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        if _is_verified_cbdo_washer(self.config_entry) and self.native_value == 255:
+            # Observed in normal cycles, but the vendor meaning is undocumented.
+            # Preserve the raw numeric code; never treat it as a cleared fault.
+            return {"firmware_code_interpretation": "unknown"}
+        return {}
 
     @property
     def icon(self) -> str:
