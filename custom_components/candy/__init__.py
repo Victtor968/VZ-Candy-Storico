@@ -1264,7 +1264,7 @@ def _register_full_checkup_listener(
                                 current_baseline,
                             )
 
-                config_entry.async_create_background_task(
+                config_entry.async_create_task(
                     hass,
                     _handle_full_checkup_completion(),
                     name=f"{DOMAIN}_{config_entry.entry_id}_complete_full_checkup",
@@ -1374,7 +1374,7 @@ def _register_limescale_listener(
                                 current_baseline,
                             )
 
-                    config_entry.async_create_background_task(
+                    config_entry.async_create_task(
                         hass,
                         _update_baseline(),
                         name=f"{DOMAIN}_{config_entry.entry_id}_update_limescale_baseline",
@@ -1413,7 +1413,7 @@ def _register_stats_refresh_listener(
         if (
             curr in _FINISHED_STATES and prev not in _FINISHED_STATES
         ) or needs_initial_statistics:
-            config_entry.async_create_background_task(
+            config_entry.async_create_task(
                 hass,
                 stats_coordinator.async_request_refresh(),
                 name=f"{DOMAIN}_{config_entry.entry_id}_stats_refresh",
