@@ -35,6 +35,8 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
             update_method=update_method,
         )
         self.client = client
+        # Only a successful read confirms reachability for remote commands.
+        self.status_confirmed = False
         self._autodose_lock = asyncio.Lock()
         self._desired_detergent: bool | None = None
         self._desired_softener: bool | None = None
