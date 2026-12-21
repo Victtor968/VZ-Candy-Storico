@@ -84,6 +84,7 @@ from .common import TEST_IP, init_integration
 async def test_main_sensor_idle(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ):
+    before_read = dt.datetime.now(dt.UTC)
     await init_integration(
         hass, aioclient_mock, load_fixture("washing_machine/idle.json")
     )
@@ -92,7 +93,13 @@ async def test_main_sensor_idle(
 
     assert state
     assert state.state == "Idle"
+    read_at = dt.datetime.fromisoformat(state.attributes["last_successful_read"])
+    assert before_read <= read_at <= dt.datetime.now(dt.UTC)
     assert state.attributes == {
+        "last_successful_read": read_at.isoformat(),
+        "telemetry_confirmed": True,
+        "statistics_pending": False,
+        "command_pending": False,
         "program": 1,
         "program_code": 136,
         "temperature": 40,
@@ -372,6 +379,7 @@ async def test_remaining_time_sensor_idle(
 async def test_main_sensor_no_fillr(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ):
+    before_read = dt.datetime.now(dt.UTC)
     await init_integration(
         hass, aioclient_mock, load_fixture("washing_machine/no_fillr.json")
     )
@@ -380,7 +388,13 @@ async def test_main_sensor_no_fillr(
 
     assert state
     assert state.state == "Idle"
+    read_at = dt.datetime.fromisoformat(state.attributes["last_successful_read"])
+    assert before_read <= read_at <= dt.datetime.now(dt.UTC)
     assert state.attributes == {
+        "last_successful_read": read_at.isoformat(),
+        "telemetry_confirmed": True,
+        "statistics_pending": False,
+        "command_pending": False,
         "program": 4,
         "temperature": 40,
         "spin_speed": 1000,
@@ -394,6 +408,7 @@ async def test_main_sensor_no_fillr(
 async def test_main_sensor_no_pr(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ):
+    before_read = dt.datetime.now(dt.UTC)
     await init_integration(
         hass, aioclient_mock, load_fixture("washing_machine/no_pr.json")
     )
@@ -402,7 +417,13 @@ async def test_main_sensor_no_pr(
 
     assert state
     assert state.state == "Running"
+    read_at = dt.datetime.fromisoformat(state.attributes["last_successful_read"])
+    assert before_read <= read_at <= dt.datetime.now(dt.UTC)
     assert state.attributes == {
+        "last_successful_read": read_at.isoformat(),
+        "telemetry_confirmed": True,
+        "statistics_pending": False,
+        "command_pending": False,
         "program": 6,
         "program_code": 3,
         "temperature": 40,
