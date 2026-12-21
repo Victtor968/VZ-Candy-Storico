@@ -127,7 +127,7 @@ from .const import (
     UNIQUE_ID_WASHING_MACHINE,
     UNIQUE_ID_WINE_COOLER,
 )
-from .coordinator import CandyDataUpdateCoordinator
+from .coordinator import CandyDataUpdateCoordinator, CandyWashingStatisticsCoordinator
 from .helpers import (
     cycles_remaining,
     get_appliance_error_notification_strings,
@@ -647,7 +647,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 # The next normal poll re-confirms telemetry when needed.
                 coordinator.async_update_listeners()
 
-        stats_coordinator = DataUpdateCoordinator(
+        stats_coordinator = CandyWashingStatisticsCoordinator(
             hass,
             _LOGGER,
             name=f"{DOMAIN}_statistics",
