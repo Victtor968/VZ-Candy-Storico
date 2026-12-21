@@ -220,6 +220,11 @@
     "Name": "WA_PROG_RAPID_30_MIN"
   },
   {
+    "Output": 6,
+    "Priority": 6,
+    "Name": "DUAL_WM_WD_PROGRAM_NAME_RAPID_30"
+  },
+  {
     "Output": 7,
     "Priority": 1,
     "Name": "DUAL_WM_WD_PROGRAM_NAME_SPECIAL_49"
