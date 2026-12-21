@@ -47,6 +47,11 @@ from .model import (
 
 _LOGGER = logging.getLogger(__name__)
 
+
+class CandyStatusNotReady(aiohttp.ClientError):
+    """The appliance replied but did not yet provide telemetry."""
+
+
 _raw_parent_map = json.loads(
     (Path(__file__).parent / "parent_to_program.json").read_text(encoding="utf-8")
 )
@@ -351,6 +356,10 @@ class CandyClient:
             status = DishwasherStatus.from_json(resp_json["statusDWash"])
         elif "statusWCool" in resp_json:
             status = WineCoolerStatus.from_json(resp_json["statusWCool"])
+        elif resp_json.get("response") == "NO GET":
+            # Seen when the appliance wakes up. Makes read retry safe without
+            # confusing an explicit firmware response with a network outage.
+            raise CandyStatusNotReady("Appliance status not ready (NO GET)")
         else:
             raise Exception(
                 "Unable to detect machine type from API response", resp_json
