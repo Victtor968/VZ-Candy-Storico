@@ -162,7 +162,7 @@ class WashingMachineStatus:
     extra_dose_active: bool | None
 
     @classmethod
-    def from_json(cls, json):
+    def from_json(cls, json, *, remaining_time_in_minutes: bool = False):
         return cls(
             machine_state=MachineState.from_code(int(json["MachMd"])),
             program_state=WashProgramState.from_code(int(json["PrPh"])),
@@ -170,7 +170,11 @@ class WashingMachineStatus:
             program_code=int(json["PrCode"]) if "PrCode" in json else None,
             temp=int(json["Temp"]),
             spin_speed=int(json["SpinSp"]) * 100,
-            remaining_minutes=round(int(json["RemTime"]) / 60),
+            remaining_minutes=(
+                int(json["RemTime"])
+                if remaining_time_in_minutes
+                else round(int(json["RemTime"]) / 60)
+            ),
             remote_control=json["WiFiStatus"] == "1",
             fill_percent=int(json["FillR"]) if "FillR" in json else None,
             error=int(json["Err"]) if "Err" in json else None,
