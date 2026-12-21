@@ -508,9 +508,8 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
         return (
             super().available
             and getattr(self.coordinator, "status_fresh", False)
-            and self.hass.data[DOMAIN][self.config_id].get(
-                DATA_KEY_WRITE_PENDING, 0
-            ) == 0
+            and self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
+            == 0
             and remote_control_enabled(self.coordinator.data)
         )
 
