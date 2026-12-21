@@ -132,6 +132,14 @@ Build installata durante le prove: `2694942`, già verificata dal run 19. Modell
 
 Il test dimostra recupero automatico della telemetria sul modello reale, ma **non** disponibilità dei contatori: un'attesa di 15 secondi non ha risolto il rifiuto della preparazione. Il candidato successivo rileva il rifiuto esplicito, limita la procedura al modello verificato, evita di attendere inutilmente dopo `ERROR` e conserva l'eventuale telemetria ancora valida senza modificarne l'ora di lettura. I tentativi di lettura restano limitati e i contatori mancanti restano sconosciuti. Agli altri modelli viene mantenuta la procedura legacy precedente. Sono stati superati 21 test isolati del codice; i nuovi test nativi (risposta in chiaro e cifrata, compatibilità, conservazione della telemetria) devono essere confermati dalla CI prima dell'installazione del candidato e del successivo collaudo fisico.
 
+#### Esito del candidato successivo
+
+- [GitHub Actions, run 24](https://github.com/Victtor968/VZ-Candy/actions/runs/50832325263), commit `1096b1d4ec63781f4a29898bbdce2276c1f60706`: **1607 test superati**, copertura del codice riportata 99%, Ruff, Ruff Format, ty e Hassfest positivi.
+- Installazione del commit verificato su Home Assistant 2026.12.3: manifest SHA-256 confrontati, modificati soltanto `__init__.py` e `client/__init__.py`, backup del codice precedente, `ha core check` riuscito. Riavvio Core alle 16:29:23.
+- Prima lettura reale alle 16:30:28, rifiuto esplicito della preparazione dopo tre tentativi alle 16:30:36.861; nuova lettura reale alle 16:32:00, stato In attesa e avvio disponibile. Non è stato osservato il precedente timeout di 40 secondi in questa prova. Il firmware continua però a non fornire i contatori.
+- Plancia: riga della descrizione del programma aggiuntivo resa condizionale allo stato dello switch NFC. Provata visibilità con switch acceso e assenza con switch spento; ripristinato lo stato iniziale senza avviare un ciclo. La corrispondenza tra singola ricetta selezionata e sua descrizione resta da validare separatamente. In standby il sensore di assorbimento è tornato coerente con 1,4 W.
+- Restano gli avvisi del firmware 255 e della ricetta non associata `NEW_CLOTHES`; da verificare la fase centrifuga, la ricezione della notifica sul telefono e ripetere il ciclo completo con questo candidato. La release non è stata pubblicata.
+
 ## 7. Sviluppo, crediti e licenza
 
 Il lavoro di sviluppo rimane in `develop`; il ramo `main` e i tag stabili si aggiornano solo dopo revisione e collaudo. Le procedure di sviluppo originali sono descritte in [CONTRIBUTING.md](../CONTRIBUTING.md) e nel [README](../README.md).
