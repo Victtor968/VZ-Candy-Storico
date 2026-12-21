@@ -152,8 +152,9 @@ _OFF_INFERRED_STATES = {
 }
 
 # Poll fast while the machine is unreachable (synthetic OFF) so wakeup is detected quickly.
-# 60 s while the machine is reachable and running any cycle.
+# Default to 60 s; the verified washer gets faster reads only during a cycle.
 SCAN_INTERVAL_ACTIVE = timedelta(seconds=60)
+SCAN_INTERVAL_ACTIVE_TESTED_WASHER = timedelta(seconds=20)
 SCAN_INTERVAL_RESTING = timedelta(seconds=20)
 SCAN_INTERVAL_RESTING_DISHWASHER = timedelta(seconds=60)
 MAX_CONSECUTIVE_TIMEOUTS = 3
@@ -434,6 +435,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             _LOGGER.debug(
                 "Skipping coordinator poll for %s: write operation pending", ip_address
             )
+            coordinator.status_confirmed = False
             return last_known_status
 
         prev_state = getattr(last_known_status, "machine_state", None)
@@ -450,11 +452,23 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             fetch = client.status() if can_infer_off else client.status_with_retry()
             async with async_timeout.timeout(poll_timeout):
                 status = await fetch
-                coordinator.status_confirmed = True
+                coordinator.confirm_status_read()
                 _LOGGER.debug("Fetched status: %s", status)
                 last_known_status = status
                 consecutive_timeouts = 0
-                coordinator.update_interval = SCAN_INTERVAL_ACTIVE
+                coordinator.update_interval = (
+                    SCAN_INTERVAL_ACTIVE_TESTED_WASHER
+                    if remaining_time_in_minutes
+                    and isinstance(status, WashingMachineStatus)
+                    and status.machine_state
+                    in {
+                        MachineState.RUNNING,
+                        MachineState.PAUSED,
+                        MachineState.DELAYED_START_SELECTION,
+                        MachineState.DELAYED_START_PROGRAMMED,
+                    }
+                    else SCAN_INTERVAL_ACTIVE
+                )
                 coordinator.sync_autodose_state(status)
                 return status
         except (TimeoutError, aiohttp.ClientError) as err:
@@ -530,12 +544,11 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         async def update_statistics() -> WashingMachineStatistics | None:
             nonlocal last_known_statistics
             entry_data_dict = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
-            if (
-                entry_data_dict.get(DATA_KEY_WRITE_PENDING, 0) > 0
-                and last_known_statistics is not None
-            ):
+            if entry_data_dict.get(DATA_KEY_WRITE_PENDING, 0) > 0:
                 _LOGGER.debug("Skipping statistics poll: write operation pending")
-                return last_known_statistics
+                if last_known_statistics is not None:
+                    return last_known_statistics
+                raise UpdateFailed("Statistics deferred: appliance command pending")
             if getattr(coordinator.data, "machine_state", None) == MachineState.OFF:
                 if last_known_statistics is not None:
                     return last_known_statistics
@@ -549,7 +562,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             domain_data[DATA_KEY_WRITE_PENDING] = (
                 domain_data.get(DATA_KEY_WRITE_PENDING, 0) + 1
             )
+            coordinator.statistics_pending = True
+            coordinator.status_confirmed = False
             try:
+                coordinator.async_update_listeners()
                 async with async_timeout.timeout(40):
                     stats = cast(
                         WashingMachineStatistics,
@@ -615,6 +631,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 raise UpdateFailed(f"Error fetching statistics: {err!r}") from err
             finally:
                 domain_data[DATA_KEY_WRITE_PENDING] -= 1
+                coordinator.statistics_pending = False
+                # The statistics operation had blocked status polling and buttons.
+                # Notify even on error, so the state cannot remain stuck at
+                # "Sending command". Reconfirm actual telemetry before re-enabling.
+                coordinator.async_update_listeners()
+                if domain_data[DATA_KEY_WRITE_PENDING] == 0:
+                    await coordinator.async_request_refresh()
 
         stats_coordinator = DataUpdateCoordinator(
             hass,
