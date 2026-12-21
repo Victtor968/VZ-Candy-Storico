@@ -108,7 +108,8 @@ I sensori di potenza e gli identificativi delle entità sono specifici dell'inst
 | Suite GitHub Actions (commit `5aea7bf`, run 16) | Superata: pytest (1601 casi raccolti), Ruff lint e formato, ty, Hassfest |
 | Installazione candidato `5aea7bf` e controllo configurazione | Integrità dei file verificata; `ha core check` superato |
 | Riavvio Home Assistant con `5aea7bf` | Lettura reale ripresa automaticamente e comandi abilitati solo dopo la lettura delle statistiche; osservata nuova risposta firmware `ERROR` |
-| Test reale di perdita e ripristino comunicazione e migrazione HACS | Da completare |
+| Test reale di perdita e ripristino comunicazione | Superato sul candidato 2694942; dettagli sotto |
+| Migrazione HACS | Da completare |
 
 **Diagnosi della prova iniziale:** la preferenza di sistema HA `pref_disable_polling` era attiva (polling disabilitato); l'automazione locale interrogava il dispositivo ogni tre minuti. Il polling nativo è ora riabilitato; il monitor esterno interviene solo quando il ciclo/assorbimento indica attività e la lettura manca da almeno 45 secondi. Nel secondo Rapid 14 sono state osservate letture reali circa ogni 20–22 secondi, anche con residuo invariato. Il passaggio automatico a `Finished`, il residuo 0 e la fase Fine sono stati osservati in plancia.
 
@@ -139,6 +140,16 @@ Il test dimostra recupero automatico della telemetria sul modello reale, ma **no
 - Prima lettura reale alle 16:30:28, rifiuto esplicito della preparazione dopo tre tentativi alle 16:30:36.861; nuova lettura reale alle 16:32:00, stato In attesa e avvio disponibile. Non è stato osservato il precedente timeout di 40 secondi in questa prova. Il firmware continua però a non fornire i contatori.
 - Plancia: riga della descrizione del programma aggiuntivo resa condizionale allo stato dello switch NFC. Provata visibilità con switch acceso e assenza con switch spento; ripristinato lo stato iniziale senza avviare un ciclo. La corrispondenza tra singola ricetta selezionata e sua descrizione resta da validare separatamente. In standby il sensore di assorbimento è tornato coerente con 1,4 W.
 - Restano gli avvisi del firmware 255 e della ricetta non associata `NEW_CLOTHES`; da verificare la fase centrifuga, la ricezione della notifica sul telefono e ripetere il ciclo completo con questo candidato. La release non è stata pubblicata.
+
+#### Candidato 1e88139 — regressioni su catalogo e impostazioni dei programmi
+
+- [Run 26](https://github.com/Victtor968/VZ-Candy/actions/runs/50844247913): il test aggiunto prima della correzione fallisce perché `NEW_CLOTHES` non risolve il nome di catalogo `RAPID_30`. Il [run 27](https://github.com/Victtor968/VZ-Candy/actions/runs/50844399544) supera la suite dopo l'aggiunta dell'alias come ultimo fallback, senza cambiare le priorità già esistenti.
+- Difetto riprodotto sulla plancia reale: selezionando Sport – Costumi e Bikini e spegnendo Programmi aggiuntivi, il programma tornava Smart Fi ma temperatura 30 °C e centrifuga indisponibile rimanevano associate alla ricetta. Il [run 28](https://github.com/Victtor968/VZ-Candy/actions/runs/50845999718) riproduce l'errore nel contesto nativo Home Assistant (60 °C invece di 40 °C). Il run 29 ha rilevato una regressione nella semantica del getter; il codice è stato adattato senza modificare gli assert preesistenti.
+- [Run 30](https://github.com/Victtor968/VZ-Candy/actions/runs/50847247433), commit `1e88139842e68f4ce1d95a584db79579fb8edaef`: **1613 test superati**, copertura del codice riportata 99%, Ruff lint, Ruff Format, ty e Hassfest positivi.
+- Installato lo stesso commit su Home Assistant 2026.12.3, confrontando i manifest SHA-256 e preservando backup di `select.py` e `client/parent_to_program.json`. `ha core check` riuscito. Riavvio alle 17:38:52; nuova lettura reale alle 17:40:13 e successiva abilitazione dei comandi senza aggiornamento manuale.
+- Verifica reale a lavatrice in attesa: la ricetta **Speciali – Capi nuovi** compare nel selettore con descrizione e temperatura 20 °C. Disattivando Programmi aggiuntivi tornano Smart Fi, 90 °C e 400 giri/min; medesimo esito ripetendo Sport – Costumi e Bikini. Nessun ciclo avviato durante queste prove di selezione. L'avvio fisico della ricetta Capi nuovi non è stato provato.
+- Il firmware continua a rigettare la preparazione delle statistiche (rifiuto osservato nuovamente alle 17:31:01); il codice di errore 255 rimane un dato grezzo non interpretato. Non sono stati inventati valori dei contatori.
+- Dopo il collaudo dei selettori, avvio confermato del Rapid 14 sulla build candidata alle 17:43:19; 30 °C, 800 giri/min, 14 minuti iniziali. Prova di ciclo completo in corso al momento della presente registrazione.
 
 ## 7. Sviluppo, crediti e licenza
 
