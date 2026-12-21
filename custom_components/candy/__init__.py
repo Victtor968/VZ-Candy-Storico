@@ -572,7 +572,6 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 domain_data.get(DATA_KEY_WRITE_PENDING, 0) + 1
             )
             coordinator.statistics_pending = True
-            coordinator.status_confirmed = False
             try:
                 coordinator.async_update_listeners()
                 async with async_timeout.timeout(40):
@@ -631,6 +630,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                     last_known_statistics = stats
                     return stats
             except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as err:
+                coordinator.status_confirmed = False
                 if last_known_statistics is not None:
                     _LOGGER.warning(
                         "Failed to fetch statistics (%s); returning last known value.",
@@ -641,12 +641,11 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             finally:
                 domain_data[DATA_KEY_WRITE_PENDING] -= 1
                 coordinator.statistics_pending = False
-                # The statistics operation had blocked status polling and buttons.
-                # Notify even on error, so the state cannot remain stuck at
-                # "Sending command". Reconfirm actual telemetry before re-enabling.
+                # Release UI listeners without forcing an extra appliance read.
+                # A skipped poll or transport failure invalidates confirmation;
+                # otherwise the last actual read remains valid until it expires.
+                # The next normal poll re-confirms telemetry when needed.
                 coordinator.async_update_listeners()
-                if domain_data[DATA_KEY_WRITE_PENDING] == 0:
-                    await coordinator.async_request_refresh()
 
         stats_coordinator = DataUpdateCoordinator(
             hass,
