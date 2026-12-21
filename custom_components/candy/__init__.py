@@ -27,6 +27,7 @@ from homeassistant.util import dt as dt_util
 
 from .client import (
     CandyClient,
+    CandyStatusNotReady,
     get_dishwasher_command_builder,
     get_dryer_command_builder,
     parse_wash_programs,
@@ -471,6 +472,14 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 )
                 coordinator.sync_autodose_state(status)
                 return status
+        except CandyStatusNotReady as err:
+            coordinator.status_confirmed = False
+            # A reply proves that the appliance is reachable, not that it is
+            # off or that the cached telemetry is current.
+            consecutive_timeouts = 0
+            if last_known_status is not None:
+                return last_known_status
+            raise UpdateFailed(str(err)) from err
         except (TimeoutError, aiohttp.ClientError) as err:
             coordinator.status_confirmed = False
             consecutive_timeouts += 1
