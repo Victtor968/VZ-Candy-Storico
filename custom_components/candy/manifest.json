@@ -1,6 +1,7 @@
 {
   "domain": "candy",
   "name": "Candy",
+  "categories": ["appliances_cleaning"],
   "codeowners": [
     "@ofalvai",
     "@bigmoby"
