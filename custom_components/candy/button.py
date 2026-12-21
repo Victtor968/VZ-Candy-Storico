@@ -11,6 +11,7 @@ from homeassistant.components.persistent_notification import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import (
@@ -505,6 +506,7 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
     def available(self) -> bool:
         return (
             super().available
+            and getattr(self.coordinator, "status_confirmed", False)
             and self.hass.data[DOMAIN][self.config_id].get(
                 DATA_KEY_WRITE_PENDING, 0
             ) == 0
@@ -512,6 +514,10 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
         )
 
     async def _send_command_and_refresh(self, query_string: str) -> None:
+        if not self.available:
+            raise HomeAssistantError(
+                "Washer command is unavailable: refresh appliance status and try again"
+            )
         data = self.hass.data[DOMAIN][self.config_id]
         data[DATA_KEY_WRITE_PENDING] = data.get(DATA_KEY_WRITE_PENDING, 0) + 1
         self.coordinator.async_update_listeners()
