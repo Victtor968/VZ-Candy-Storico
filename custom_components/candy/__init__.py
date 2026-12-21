@@ -57,6 +57,7 @@ from .const import (
     CONF_KEY_CHECKUP_LAST_RESULT,
     CONF_KEY_CHECKUP_PENDING,
     CONF_KEY_CHECKUP_SCHEDULE,
+    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_IS_DISHWASHER,
     CONF_KEY_IS_TUMBLE_DRYER,
@@ -384,8 +385,20 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     interface_type = config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
 
     session = async_get_clientsession(hass)
+    # This washer-dryer firmware reports RemTime in minutes, unlike the
+    # seconds-based washing-machine protocol used by other models.
+    remaining_time_in_minutes = (
+        interface_type.upper() == "3D_DUAL"
+        and str(config_entry.data.get(CONF_KEY_DEVICE_MODEL, "")).strip().upper()
+        == "CBDO485TWME/1-S"
+    )
     client = CandyClient(
-        session, ip_address, encryption_key, use_encryption, interface_type
+        session,
+        ip_address,
+        encryption_key,
+        use_encryption,
+        interface_type,
+        remaining_time_in_minutes=remaining_time_in_minutes,
     )
 
     @callback
