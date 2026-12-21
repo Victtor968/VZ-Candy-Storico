@@ -510,9 +510,11 @@ async def test_no_get_uses_retryable_exception(
         hass, aioclient_mock, _STATUS_WASH_IDLE, statistics_response=_STATS_MOCK
     )
     client = hass.data[DOMAIN][entry.entry_id]["client"]
-    with patch.object(client, "fetch_raw_status", return_value={"response": "NO GET"}):
-        with pytest.raises(CandyStatusNotReady):
-            await client.status()
+    with (
+        patch.object(client, "fetch_raw_status", return_value={"response": "NO GET"}),
+        pytest.raises(CandyStatusNotReady),
+    ):
+        await client.status()
 
     with patch.object(
         client,
