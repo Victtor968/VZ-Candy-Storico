@@ -56,6 +56,7 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
         """Reject remote commands if an otherwise confirmed read has aged out."""
         return (
             self.status_confirmed
+            and not self.statistics_pending
             and self._last_successful_read_monotonic is not None
             and time.monotonic() - self._last_successful_read_monotonic <= 90
         )
