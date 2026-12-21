@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import cast
 from urllib.parse import quote, urlencode
 
+import aiohttp
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.persistent_notification import (
     async_create as pn_async_create,
@@ -526,6 +527,16 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
         try:
             await self._client.send_command(query_string)
             await asyncio.sleep(settling_delay)
+        except aiohttp.ClientConnectorError as err:
+            await asyncio.sleep(settling_delay)
+            raise HomeAssistantError(
+                "Cannot connect to washer. Refresh its status before trying again."
+            ) from err
+        except (TimeoutError, aiohttp.ClientError) as err:
+            await asyncio.sleep(settling_delay)
+            raise HomeAssistantError(
+                "Washer command not confirmed. Check its status before retrying."
+            ) from err
         except Exception:
             await asyncio.sleep(settling_delay)
             raise
