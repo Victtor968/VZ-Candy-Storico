@@ -1207,9 +1207,7 @@ def _register_full_checkup_listener(
             if needs_reset:
 
                 async def _reset_full_checkup_state() -> None:
-                    interface_type = config_entry.data.get(
-                        CONF_KEY_INTERFACE_TYPE, ""
-                    )
+                    interface_type = config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
                     reset_prnm = 2 if is_dualtech(interface_type) else 11
                     try:
                         await client.send_command(
@@ -1257,15 +1255,9 @@ def _register_full_checkup_listener(
                     current_baseline = config_entry.data.get(
                         CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
                     )
-                    if (
-                        total is not None
-                        and total > 0
-                        and total >= current_baseline
-                    ):
+                    if total is not None and total > 0 and total >= current_baseline:
                         new_entry_data = dict(config_entry.data)
-                        new_entry_data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] = (
-                            total
-                        )
+                        new_entry_data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] = total
                         hass.config_entries.async_update_entry(
                             config_entry, data=new_entry_data
                         )
