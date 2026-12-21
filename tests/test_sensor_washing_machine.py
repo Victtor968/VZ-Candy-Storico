@@ -28,6 +28,7 @@ from custom_components.candy.client.model import (
     DownloadableProgram,
     MachineState,
     WashingMachineStatistics,
+    WashProgramState,
 )
 from custom_components.candy.const import (
     CONF_KEY_BRAND,
@@ -63,6 +64,7 @@ from custom_components.candy.const import (
 from custom_components.candy.sensor import (
     CandyBaseSensor,
     CandyWashCheckUpResultSensor,
+    CandyWashCycleStatusSensor,
     CandyWashDetergentCyclesSensor,
     CandyWashDryTargetSensor,
     CandyWashErrorSensor,
@@ -336,6 +338,65 @@ async def test_cycle_sensor_idle(
         "friendly_name": "Washing machine Wash cycle status",
         "icon": "mdi:washing-machine",
     }
+
+
+@pytest.mark.parametrize(
+    ("model", "interface", "limited"),
+    [
+        ("CBDO485TWME/1-S", "3D_DUAL", True),
+        (" cbdo485twme/1-s ", " 3d_dual ", True),
+        ("OTHER_MODEL", "3D_DUAL", False),
+        ("CBDO485TWME/1-S", "RAPIDO", False),
+        ("", "", False),
+    ],
+)
+def test_firmware_phase_reliability_is_model_scoped(
+    model: str, interface: str, limited: bool
+) -> None:
+    """The vendor's reported phase is preserved, not reinterpreted."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="test_entry",
+        data={CONF_KEY_DEVICE_MODEL: model, CONF_KEY_INTERFACE_TYPE: interface},
+    )
+    coordinator = MagicMock()
+    sensor = CandyWashCycleStatusSensor(coordinator, entry)
+    for phase in (WashProgramState.WASH, WashProgramState.SPIN, WashProgramState.END):
+        coordinator.data = MagicMock(program_state=phase)
+        assert sensor.native_value == str(phase)
+        assert sensor.extra_state_attributes == (
+            {"firmware_phase_code": phase.code, "physical_phase_reliable": False}
+            if limited
+            else {}
+        )
+    coordinator.data = None
+    assert sensor.extra_state_attributes == (
+        {"physical_phase_reliable": False} if limited else {}
+    )
+
+
+@pytest.mark.parametrize("error_code", [0, 5, 255])
+def test_undocumented_firmware_error_code_is_preserved(error_code: int) -> None:
+    """Unknown code 255 remains raw; other fault codes are unaffected."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="test_entry",
+        data={
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+        },
+    )
+    coordinator = MagicMock(data=MagicMock(error=error_code))
+    sensor = CandyWashErrorSensor(coordinator, entry)
+    assert sensor.native_value == error_code
+    assert sensor.extra_state_attributes == (
+        {"firmware_code_interpretation": "unknown"} if error_code == 255 else {}
+    )
+    other = CandyWashErrorSensor(
+        coordinator, MockConfigEntry(domain=DOMAIN, entry_id="other", data={})
+    )
+    assert other.native_value == error_code
+    assert other.extra_state_attributes == {}
 
 
 async def test_remaining_time_sensor_wash(
