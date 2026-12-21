@@ -150,6 +150,8 @@ class CandyClient:
         encryption_key: str,
         use_encryption: bool,
         interface_type: str,
+        *,
+        remaining_time_in_minutes: bool = False,
     ):
         self.session = (
             session  # Session is the default HA session, shouldn't be cleaned up
@@ -158,6 +160,7 @@ class CandyClient:
         self.encryption_key = encryption_key
         self.use_encryption = use_encryption
         self.interface_type = interface_type
+        self.remaining_time_in_minutes = remaining_time_in_minutes
         self.is_dishwasher: bool = False
         self._lock = asyncio.Lock()
 
@@ -337,7 +340,10 @@ class CandyClient:
         if "statusTD" in resp_json:
             status = TumbleDryerStatus.from_json(resp_json["statusTD"])
         elif "statusLavatrice" in resp_json:
-            status = WashingMachineStatus.from_json(resp_json["statusLavatrice"])
+            status = WashingMachineStatus.from_json(
+                resp_json["statusLavatrice"],
+                remaining_time_in_minutes=self.remaining_time_in_minutes,
+            )
         elif "statusForno" in resp_json:
             status = OvenStatus.from_json(resp_json["statusForno"])
         elif "statusDWash" in resp_json:
