@@ -91,10 +91,13 @@ I sensori di potenza e gli identificativi delle entità sono specifici dell'inst
 | Programma Rapid 14, 30 °C, 800 giri/min, senza asciugatura | Avvio verificato |
 | Aggiornamento residuo e confronto col display (12 min) | Verificato durante il ciclo |
 | Passaggio automatico da lavaggio a risciacquo | Verificato |
-| Fine ciclo, residuo finale e ripristino dei comandi | In verifica |
+| Fine ciclo e residuo finale (0 min) | Verificato dopo aggiornamento manuale |
+| Rilevamento automatico tempestivo della fine ciclo e ripristino dello stato/comandi | Non superato in questa prova; da correggere e ripetere |
 | Arresto e nuovo avvio su hardware reale | Da eseguire |
 | Perdita/ripristino della comunicazione, senza bypass delle protezioni | Da eseguire |
 | Suite completa di test HA, lint, validazione e distribuzione HACS | Da eseguire |
+
+**Esito della prova reale Rapid 14:** avvio confermato; residuo da 14 a 12 minuti, con 12 minuti confermati anche sul display fisico; successivo passaggio al risciacquo. Il residuo è rimasto a 8 minuti per alcuni minuti e la lettura manuale ha riportato 5 minuti, poi il monitoraggio automatico ha aggiornato a 4. Al termine fisico del lavaggio la plancia riportava ancora 4 minuti. Dopo una lettura manuale il sensore ha restituito 0 minuti e la fase `Fine`, ma lo stato generale mostrava `Sending command` e i pulsanti di avvio/arresto erano indisponibili. Il riscontro indipendente dell'assorbimento in standby è coerente con la fine del ciclo. Occorre distinguere tempi di polling, risposta del dispositivo e traduzione/mappatura dello stato; non si attribuisce ancora una causa al difetto. Da verificare anche la localizzazione di `Last rinse` e `Sending command`.
 
 I test isolati non sostituiscono la suite completa. Le GitHub Actions sono inizialmente disabilitate nel fork. Prima di pubblicare: revisionare i workflow, attivare ed eseguire i controlli previsti, correggere gli esiti negativi e verificare gli avvisi di compatibilità HA (tra cui l'API DeviceInfo deprecata e un programma scaricabile non associato al catalogo). Non generare tag di release fino al completamento del collaudo.
 
