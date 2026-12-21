@@ -1203,71 +1203,84 @@ def _register_full_checkup_listener(
                 config_entry.data.get(CONF_KEY_MODE) == MODE_FULL_CONTROL
                 and status.remote_control
             )
-            if needs_reset or stats_coordinator is not None:
+            reset_task: asyncio.Task[None] | None = None
+            if needs_reset:
 
-                async def _handle_full_checkup_completion() -> None:
-                    if needs_reset:
-                        interface_type = config_entry.data.get(
-                            CONF_KEY_INTERFACE_TYPE, ""
+                async def _reset_full_checkup_state() -> None:
+                    interface_type = config_entry.data.get(
+                        CONF_KEY_INTERFACE_TYPE, ""
+                    )
+                    reset_prnm = 2 if is_dualtech(interface_type) else 11
+                    try:
+                        await client.send_command(
+                            urlencode(
+                                {"Write": 1, "StSt": 0, "PrNm": reset_prnm},
+                                quote_via=quote,
+                            )
                         )
-                        reset_prnm = 2 if is_dualtech(interface_type) else 11
-                        try:
-                            await client.send_command(
-                                urlencode(
-                                    {"Write": 1, "StSt": 0, "PrNm": reset_prnm},
-                                    quote_via=quote,
-                                )
-                            )
-                            await asyncio.sleep(5)
-                            await coordinator.async_request_refresh()
-                        except Exception as err:
-                            _LOGGER.warning(
-                                "Failed to reset appliance check-up state: %s", err
-                            )
-
-                    if stats_coordinator is not None:
-                        await stats_coordinator.async_request_refresh()
-                        total: int | None = None
-                        if (
-                            stats_coordinator.data is not None
-                            and stats_coordinator.data.total_cycles > 0
-                        ):
-                            total = stats_coordinator.data.total_cycles
-                        else:
-                            restored = cast(
-                                WashingMachineStatistics | None,
-                                _restore_last_known_statistics(hass, entry_id, False),
-                            )
-                            if restored is not None and restored.total_cycles > 0:
-                                total = restored.total_cycles
-
-                        current_baseline = config_entry.data.get(
-                            CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
+                        await asyncio.sleep(5)
+                        await coordinator.async_request_refresh()
+                    except Exception as err:
+                        _LOGGER.warning(
+                            "Failed to reset appliance check-up state: %s", err
                         )
-                        if (
-                            total is not None
-                            and total > 0
-                            and total >= current_baseline
-                        ):
-                            new_entry_data = dict(config_entry.data)
-                            new_entry_data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] = (
-                                total
-                            )
-                            hass.config_entries.async_update_entry(
-                                config_entry, data=new_entry_data
-                            )
-                            stats_coordinator.async_update_listeners()
-                        elif total is not None and total < current_baseline:
-                            _LOGGER.warning(
-                                "Ignoring cycle count %s lower than current baseline %s",
-                                total,
-                                current_baseline,
-                            )
+
+                # Preserve the non-blocking reset and its entry-managed lifetime.
+                reset_task = config_entry.async_create_background_task(
+                    hass,
+                    _reset_full_checkup_state(),
+                    name=f"{DOMAIN}_{config_entry.entry_id}_complete_full_checkup",
+                )
+
+            if stats_coordinator is not None:
+
+                async def _update_full_checkup_baseline() -> None:
+                    # The finite baseline update must await the reset, if any,
+                    # and the actual statistics refresh before using its data.
+                    if reset_task is not None:
+                        await reset_task
+                    await stats_coordinator.async_request_refresh()
+                    total: int | None = None
+                    if (
+                        stats_coordinator.data is not None
+                        and stats_coordinator.data.total_cycles > 0
+                    ):
+                        total = stats_coordinator.data.total_cycles
+                    else:
+                        restored = cast(
+                            WashingMachineStatistics | None,
+                            _restore_last_known_statistics(hass, entry_id, False),
+                        )
+                        if restored is not None and restored.total_cycles > 0:
+                            total = restored.total_cycles
+
+                    current_baseline = config_entry.data.get(
+                        CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
+                    )
+                    if (
+                        total is not None
+                        and total > 0
+                        and total >= current_baseline
+                    ):
+                        new_entry_data = dict(config_entry.data)
+                        new_entry_data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] = (
+                            total
+                        )
+                        hass.config_entries.async_update_entry(
+                            config_entry, data=new_entry_data
+                        )
+                        stats_coordinator.async_update_listeners()
+                    elif total is not None and total < current_baseline:
+                        _LOGGER.warning(
+                            "Ignoring cycle count %s lower than current baseline %s",
+                            total,
+                            current_baseline,
+                        )
 
                 config_entry.async_create_task(
                     hass,
-                    _handle_full_checkup_completion(),
-                    name=f"{DOMAIN}_{config_entry.entry_id}_complete_full_checkup",
+                    _update_full_checkup_baseline(),
+                    name=f"{DOMAIN}_{config_entry.entry_id}_update_full_checkup_baseline",
                 )
 
     return coordinator.async_add_listener(_on_status_update)
@@ -1413,7 +1426,7 @@ def _register_stats_refresh_listener(
         if (
             curr in _FINISHED_STATES and prev not in _FINISHED_STATES
         ) or needs_initial_statistics:
-            config_entry.async_create_task(
+            config_entry.async_create_background_task(
                 hass,
                 stats_coordinator.async_request_refresh(),
                 name=f"{DOMAIN}_{config_entry.entry_id}_stats_refresh",
