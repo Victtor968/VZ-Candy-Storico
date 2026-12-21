@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -193,65 +194,48 @@ def wash_device_name(config_entry: ConfigEntry) -> str:
 
 
 def wash_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    return _device_info(
+    return device_info_for(
         config_entry, wash_device_name(config_entry), SUGGESTED_AREA_BATHROOM
     )
 
 
 def dishwasher_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    return _device_info(config_entry, DEVICE_NAME_DISHWASHER, SUGGESTED_AREA_KITCHEN)
+    return device_info_for(config_entry, DEVICE_NAME_DISHWASHER, SUGGESTED_AREA_KITCHEN)
 
 
-def _device_info(
+def device_info_for(
     config_entry: ConfigEntry, name: str, suggested_area: str
 ) -> DeviceInfo:
+    """Build DeviceInfo without deprecated mapping access."""
     brand = config_entry.data.get(CONF_KEY_BRAND, "candy")
     manufacturer = brand.capitalize() if brand else "Candy"
-    info = DeviceInfo(
+    optional: dict[str, Any] = {}
+    if config_entry.data.get(CONF_KEY_MAC_ADDRESS):
+        optional["connections"] = {
+            (
+                dr.CONNECTION_NETWORK_MAC,
+                config_entry.data[CONF_KEY_MAC_ADDRESS],
+            )
+        }
+    if config_entry.data.get(CONF_KEY_MODE) == MODE_FULL_CONTROL:
+        if config_entry.data.get(CONF_KEY_DEVICE_MODEL):
+            optional["model"] = config_entry.data[CONF_KEY_DEVICE_MODEL]
+        if config_entry.data.get(CONF_KEY_SERIAL_NUMBER):
+            optional["serial_number"] = config_entry.data[CONF_KEY_SERIAL_NUMBER]
+    return DeviceInfo(
         identifiers={(DOMAIN, config_entry.entry_id)},
         name=name,
         translation_key=DEVICE_TRANSLATION_KEYS[name],
         manufacturer=manufacturer,
         suggested_area=suggested_area,
+        **optional,
     )
-    if config_entry.data.get(CONF_KEY_MAC_ADDRESS):
-        info["connections"] = {
-            (
-                dr.CONNECTION_NETWORK_MAC,
-                config_entry.data[CONF_KEY_MAC_ADDRESS],
-            )
-        }
-    if config_entry.data.get(CONF_KEY_MODE) == MODE_FULL_CONTROL:
-        if config_entry.data.get(CONF_KEY_DEVICE_MODEL):
-            info["model"] = config_entry.data[CONF_KEY_DEVICE_MODEL]
-        if config_entry.data.get(CONF_KEY_SERIAL_NUMBER):
-            info["serial_number"] = config_entry.data[CONF_KEY_SERIAL_NUMBER]
-    return info
 
 
 def dryer_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    brand = config_entry.data.get(CONF_KEY_BRAND, "candy")
-    manufacturer = brand.capitalize() if brand else "Candy"
-    info = DeviceInfo(
-        identifiers={(DOMAIN, config_entry.entry_id)},
-        name=DEVICE_NAME_TUMBLE_DRYER,
-        translation_key=DEVICE_TRANSLATION_KEYS[DEVICE_NAME_TUMBLE_DRYER],
-        manufacturer=manufacturer,
-        suggested_area=SUGGESTED_AREA_BATHROOM,
+    return device_info_for(
+        config_entry, DEVICE_NAME_TUMBLE_DRYER, SUGGESTED_AREA_BATHROOM
     )
-    if config_entry.data.get(CONF_KEY_MAC_ADDRESS):
-        info["connections"] = {
-            (
-                dr.CONNECTION_NETWORK_MAC,
-                config_entry.data[CONF_KEY_MAC_ADDRESS],
-            )
-        }
-    if config_entry.data.get(CONF_KEY_MODE) == MODE_FULL_CONTROL:
-        if config_entry.data.get(CONF_KEY_DEVICE_MODEL):
-            info["model"] = config_entry.data[CONF_KEY_DEVICE_MODEL]
-        if config_entry.data.get(CONF_KEY_SERIAL_NUMBER):
-            info["serial_number"] = config_entry.data[CONF_KEY_SERIAL_NUMBER]
-    return info
 
 
 def get_appliance_error_notification_strings(
