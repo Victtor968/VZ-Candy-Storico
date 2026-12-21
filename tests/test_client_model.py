@@ -471,6 +471,34 @@ def test_washing_machine_status_parses_dry_target():
     assert status.dry_target is WasherDryerDryTarget.EXTRA_DRY
 
 
+@pytest.mark.parametrize(
+    ("rem_time", "in_minutes", "expected"),
+    [
+        ("3600", False, 60),
+        ("840", False, 14),
+        ("14", True, 14),
+        ("0", False, 0),
+        ("0", True, 0),
+    ],
+)
+def test_washing_machine_remaining_time_units(
+    rem_time: str, in_minutes: bool, expected: int
+) -> None:
+    payload = {
+        "MachMd": "1",
+        "PrPh": "2",
+        "Pr": "1",
+        "Temp": "40",
+        "SpinSp": "10",
+        "RemTime": rem_time,
+        "WiFiStatus": "1",
+    }
+    status = WashingMachineStatus.from_json(
+        payload, remaining_time_in_minutes=in_minutes
+    )
+    assert status.remaining_minutes == expected
+
+
 def test_washing_machine_status_without_dry_target():
     payload = {
         "MachMd": "1",
