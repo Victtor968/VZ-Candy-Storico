@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .client import CandyClient
-from .client.model import WashingMachineStatus
+from .client.model import WashingMachineStatistics, WashingMachineStatus
 
 
 class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
@@ -144,3 +144,39 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
                     bool(prior_soft) if prior_soft is not None else None
                 )
                 raise
+
+
+class CandyWashingStatisticsCoordinator(
+    DataUpdateCoordinator[WashingMachineStatistics | None]
+):
+    """Coalesce concurrent explicit statistics requests and await the fresh read.
+
+    Maintenance completion consumers need the result, not a debounced request
+    that may return before another caller has finished updating the data.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        logger: logging.Logger,
+        name: str,
+        update_interval: timedelta,
+        update_method: Callable[[], Any],
+    ) -> None:
+        super().__init__(
+            hass,
+            logger,
+            name=name,
+            update_interval=update_interval,
+            update_method=update_method,
+        )
+        self._request_lock = asyncio.Lock()
+        self._refresh_generation = 0
+
+    async def async_request_refresh(self) -> None:
+        """Wait for a refresh instead of reading stale data after debouncing."""
+        generation = self._refresh_generation
+        async with self._request_lock:
+            if generation == self._refresh_generation:
+                await self.async_refresh()
+                self._refresh_generation += 1
