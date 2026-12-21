@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 import logging
+import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -37,9 +38,27 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
         self.client = client
         # Only a successful read confirms reachability for remote commands.
         self.status_confirmed = False
+        self.last_successful_read: datetime | None = None
+        self._last_successful_read_monotonic: float | None = None
+        self.statistics_pending = False
         self._autodose_lock = asyncio.Lock()
         self._desired_detergent: bool | None = None
         self._desired_softener: bool | None = None
+
+    def confirm_status_read(self) -> None:
+        """Record a real, successfully decoded appliance status, never cache."""
+        self.last_successful_read = datetime.now(UTC)
+        self._last_successful_read_monotonic = time.monotonic()
+        self.status_confirmed = True
+
+    @property
+    def status_fresh(self) -> bool:
+        """Reject remote commands if an otherwise confirmed read has aged out."""
+        return (
+            self.status_confirmed
+            and self._last_successful_read_monotonic is not None
+            and time.monotonic() - self._last_successful_read_monotonic <= 90
+        )
 
     def sync_autodose_state(self, status: Any) -> None:
         """Sync desired autodose state from fresh telemetry when no command is in flight."""
