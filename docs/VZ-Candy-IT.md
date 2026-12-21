@@ -149,7 +149,35 @@ Il test dimostra recupero automatico della telemetria sul modello reale, ma **no
 - Installato lo stesso commit su Home Assistant 2026.12.3, confrontando i manifest SHA-256 e preservando backup di `select.py` e `client/parent_to_program.json`. `ha core check` riuscito. Riavvio alle 17:38:52; nuova lettura reale alle 17:40:13 e successiva abilitazione dei comandi senza aggiornamento manuale.
 - Verifica reale a lavatrice in attesa: la ricetta **Speciali – Capi nuovi** compare nel selettore con descrizione e temperatura 20 °C. Disattivando Programmi aggiuntivi tornano Smart Fi, 90 °C e 400 giri/min; medesimo esito ripetendo Sport – Costumi e Bikini. Nessun ciclo avviato durante queste prove di selezione. L'avvio fisico della ricetta Capi nuovi non è stato provato.
 - Il firmware continua a rigettare la preparazione delle statistiche (rifiuto osservato nuovamente alle 17:31:01); il codice di errore 255 rimane un dato grezzo non interpretato. Non sono stati inventati valori dei contatori.
-- Dopo il collaudo dei selettori, avvio confermato del Rapid 14 sulla build candidata alle 17:43:19; 30 °C, 800 giri/min, 14 minuti iniziali. Prova di ciclo completo in corso al momento della presente registrazione.
+- Dopo il collaudo dei selettori, avvio confermato del Rapid 14 sulla build candidata alle 17:43:19; 30 °C, 800 giri/min, 14 minuti iniziali. Il ciclo è stato completato; esito dettagliato di seguito.
+
+**Ciclo Rapid 14 concluso — test hardware del candidato 1e88139**
+
+La prova è durata 19 min 14 s tra le prime letture confermate di avvio (17:43:19) e fine (18:02:33), nonostante la durata nominale di 14 min. Non è stato premuto il pulsante di aggiornamento manuale durante il ciclo; l'automazione ausiliaria di recupero non era intervenuta (ultima esecuzione precedente al ciclo). Sono state campionate 41 letture con timestamp distinti; la tabella indica la prima lettura osservata per ogni residuo, non necessariamente ogni poll.
+
+| Residuo rilevato | Ora (CET) | Fase comunicata dal firmware |
+| ---: | --- | --- |
+| 14 min | 17:43:19 | Lavaggio |
+| 13 min | 17:44:25 | Lavaggio |
+| 12 min | 17:45:30 | Lavaggio |
+| 11 min | 17:46:33 | Lavaggio |
+| 10 min | 17:47:59 | Lavaggio |
+| 9 min | 17:49:03 | Risciacquo |
+| 8 min | 17:50:07 | Risciacquo |
+| 7 min | 17:52:15 | Ultimo risciacquo |
+| 6 min | 17:54:23 | Ultimo risciacquo |
+| 5 min | 17:56:30 | Lavaggio |
+| 4 min | 17:57:35 | Lavaggio |
+| 3 min | 17:58:38 | Lavaggio |
+| 2 min | 17:59:42 | Lavaggio |
+| 1 min | 18:00:46 | Lavaggio |
+| 0 min | 18:02:33 | Fine |
+
+- Avvio fisico confermato dall'utente; il display ha mostrato 7 minuti quando anche HA riportava 7, prima della lettura successiva a 6. Risciacquo e scarico osservati fisicamente. La centrifuga ad alta velocità è stata confermata dall'utente mentre le letture delle 18:00:46 e 18:01:07 riportavano ancora Lavaggio. Non si può dichiarare verificata la fase centrifuga: la decodifica esistente associa il codice 2 a Wash e il 10 a Spin. Non è giustificato rimappare indiscriminatamente il codice 2.
+- Alle 18:02:33 stato `Finished`, fase Fine, residuo 0. La centrifuga e la conclusione fisica sono state confermate dall'utente. Durante il tentativo delle statistiche finali i comandi restano temporaneamente bloccati, poi lo stato Terminato ritorna confermato. La presa indica standby.
+- Traccia dell'automazione **Lavatrice – Notifica fine lavaggio** alle 18:02:33: invio via `mobile_app_iphone` eseguito. L'utente conferma la ricezione sull'iPhone.
+- Rifiuto del firmware per le statistiche dopo tre tentativi alle 18:02:41.566; contatori non disponibili. Persistono anche il codice errore grezzo 255 e la fase inesatta durante la centrifuga. Nessun nuovo avviso di associazione NEW_CLOTHES dopo la correzione.
+- La dicitura della fase nella scheda locale è stata modificata in "Fase comunicata da Candy", verificata dopo ricarica. Il cambiamento è solo presentazionale: non altera i codici di fase. Rimangono da approfondire la semantica della fase sul firmware, il rifiuto delle statistiche, il codice 255 e la migrazione HACS prima della release. Non sono stati verificati fisicamente gli altri modelli.
 
 ## 7. Sviluppo, crediti e licenza
 
