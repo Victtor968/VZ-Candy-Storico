@@ -1,6 +1,6 @@
 # VZ-Candy — Guida italiana
 
-> **Stato del progetto: sviluppo e collaudo.** Questa guida riguarda il ramo `develop` e non annuncia una release stabile. La build verificata in questa fase deriva da Candy Simply-Fi 1.8.0 (commit `3da115a2`).
+> **Stato del progetto: sviluppo e collaudo.** Questa guida riguarda il ramo `develop` e non annuncia una release stabile. La build iniziale deriva da Candy Simply-Fi 1.8.0 (commit `3da115a2`); la nuova build di sviluppo per il secondo collaudo è il commit `e88c73b`.
 
 VZ-Candy è un fork indipendente di [bigmoby/home-assistant-candy](https://github.com/bigmoby/home-assistant-candy), per Home Assistant. Conserva la licenza MIT e il dominio `candy`, così da mantenere la compatibilità con le configurazioni esistenti. Non è un prodotto ufficiale Candy, Hoover o Haier.
 
@@ -22,6 +22,11 @@ La prova hardware è stata eseguita con Home Assistant 2026.12.2. Non equivale a
 - Il coordinatore distingue una lettura riuscita da uno stato mantenuto in cache in seguito a timeout o errori. La cache non costituisce da sola un'autorizzazione all'invio di un comando.
 - Ricontrollo della disponibilità nel percorso di invio dei comandi dei pulsanti. Queste modifiche non sostituiscono le protezioni fisiche dell'elettrodomestico e non attestano ogni possibile condizione interna.
 
+- Letture riuscite tracciate separatamente dalla cache tramite `last_successful_read` e `telemetry_confirmed`; comandi lavatrice rifiutati anche quando la conferma ha più di 90 secondi.
+- Polling di 20 secondi durante il ciclo per il modello CBDO485TWME/1-S; intervallo ordinario di 60 secondi per gli altri casi, con gestione offline ereditata dall'integrazione.
+- Lettura delle statistiche distinta dall'invio di un comando: il blocco viene rilasciato e il coordinatore notificato anche in caso di errore, poi viene richiesta una nuova lettura.
+- Costruzione di `DeviceInfo` tramite argomenti del costruttore, senza la sintassi da dizionario deprecata in HA 2026.12. Il timestamp della lettura reale è escluso dagli attributi registrati dal Recorder.
+
 ## 2. Installazione e aggiornamenti
 
 ### Prima di iniziare
@@ -41,6 +46,10 @@ La prova hardware è stata eseguita con Home Assistant 2026.12.2. Non equivale a
 ### HACS / Marketplace (da validare prima della release)
 
 La distribuzione del fork tramite repository personalizzato sarà documentata e verificata quando sarà disponibile un pacchetto stabile. Non cercare semplicemente Candy dal catalogo originale per aggiornare VZ-Candy: si rischia di sovrascrivere i file modificati. Durante il collaudo non applicare aggiornamenti dell'originale. Il passaggio dovrà mantenere le entità, il dominio e la configurazione esistenti senza duplicare l'integrazione.
+
+### Polling nativo di Home Assistant
+
+Verificare nelle opzioni di sistema della voce Candy che **Abilita il rilevamento delle variazioni** sia attivo. Se è disabilitato, la frequenza configurata nel coordinatore non basta: la plancia riceve aggiornamenti soltanto attraverso altre richieste. Una eventuale automazione di recupero deve interrogare lo stato solo se necessario, senza inviare comandi di lavaggio o usare l'assorbimento per simulare il residuo.
 
 ### Ripristino
 
@@ -92,12 +101,16 @@ I sensori di potenza e gli identificativi delle entità sono specifici dell'inst
 | Aggiornamento residuo e confronto col display (12 min) | Verificato durante il ciclo |
 | Passaggio automatico da lavaggio a risciacquo | Verificato |
 | Fine ciclo e residuo finale (0 min) | Verificato dopo aggiornamento manuale |
-| Rilevamento automatico tempestivo della fine ciclo e ripristino dello stato/comandi | Non superato in questa prova; da correggere e ripetere |
+| Rilevamento automatico tempestivo della fine ciclo e ripristino dello stato/comandi | Primo ciclo non superato; secondo collaudo in corso |
+| Regressioni isolate su polling, freschezza, timeout, statistiche, pulsanti e DeviceInfo (12 prove) | Superate |
+| Verifica integrità dell'archivio e riavvio HA della build e88c73b | Superata |
 | Arresto e nuovo avvio su hardware reale | Da eseguire |
 | Perdita/ripristino della comunicazione, senza bypass delle protezioni | Da eseguire |
 | Suite completa di test HA, lint, validazione e distribuzione HACS | Da eseguire |
 
 **Esito della prova reale Rapid 14:** avvio confermato; residuo da 14 a 12 minuti, con 12 minuti confermati anche sul display fisico; successivo passaggio al risciacquo. Il residuo è rimasto a 8 minuti per alcuni minuti e la lettura manuale ha riportato 5 minuti, poi il monitoraggio automatico ha aggiornato a 4. Al termine fisico del lavaggio la plancia riportava ancora 4 minuti. Dopo una lettura manuale il sensore ha restituito 0 minuti e la fase `Fine`, ma lo stato generale mostrava `Sending command` e i pulsanti di avvio/arresto erano indisponibili. Il riscontro indipendente dell'assorbimento in standby è coerente con la fine del ciclo. Occorre distinguere tempi di polling, risposta del dispositivo e traduzione/mappatura dello stato; non si attribuisce ancora una causa al difetto. Da verificare anche la localizzazione di `Last rinse` e `Sending command`.
+
+**Diagnosi e secondo collaudo:** la preferenza di sistema HA `pref_disable_polling` era attiva (polling disabilitato), mentre l'automazione locale interrogava il dispositivo ogni tre minuti. Il polling nativo è ora riabilitato; il monitor esterno interviene solo quando il ciclo/assorbimento indica attività e la lettura manca da almeno 45 secondi. Nel secondo ciclo sono state osservate letture reali automatiche anche a residuo invariato. Il completamento del ciclo resta da verificare. Durante il risveglio sono stati registrati una risposta transitoria `NO GET` e un codice di errore 255 non riconosciuto; la comunicazione è poi ripresa autonomamente. Non si presume che questi codici siano innocui su tutti i firmware.
 
 I test isolati non sostituiscono la suite completa. Le GitHub Actions sono inizialmente disabilitate nel fork. Prima di pubblicare: revisionare i workflow, attivare ed eseguire i controlli previsti, correggere gli esiti negativi e verificare gli avvisi di compatibilità HA (tra cui l'API DeviceInfo deprecata e un programma scaricabile non associato al catalogo). Non generare tag di release fino al completamento del collaudo.
 
