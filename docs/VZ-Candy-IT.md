@@ -191,6 +191,14 @@ La prova è durata 19 min 14 s tra le prime letture confermate di avvio (17:43:
 - Marketplace: la registrazione installata punta ancora a ofalvai/home-assistant-candy, versione registrata 0.8.3, benché i file in esecuzione siano il candidato del fork. La finestra Disinstalla mostra che la configurazione Candy è in uso e offre Elimina e disinstalla; è stata annullata senza cancellare nulla. Nessun aggiornamento dal repository originale. Il cambio di proprietario del dominio non è ancora validato.
 - Metadati di distribuzione in develop: commit 4dc8402 (documentazione e tracker del fork), 56dcbb7 (nome Marketplace VZ-Candy (Candy Simply-Fi)); dominio candy, versione e attribuzioni preesistenti invariati. Queste modifiche di metadati non sono ancora installate sul dispositivo. Nessun tag né release pubblicati.
 
+#### Validazione Marketplace e sicurezza della migrazione
+
+- Il workflow Lint in develop esegue anche la validazione ufficiale del pacchetto (hacs/action), con permessi di sola lettura (commit fa54242). Il [run 39](https://github.com/Victtor968/VZ-Candy/actions/runs/50865531214) ha segnalato topic del repository mancanti e Issues disabilitato; avviso relativo alla categoria nel manifest. Corretti i topic, abilitato Issues e aggiunta la categoria ufficiale appliances_cleaning (commit f6e379a).
+- [Run 40](https://github.com/Victtor968/VZ-Candy/actions/runs/50866402711): **tutti i job superati**, inclusi Lint, Format and Test, Hassfest e Marketplace package validation. È verificata la validazione del pacchetto, non una nuova installazione.
+- Aggiunta non distruttiva del fork come repository personalizzato nel Marketplace di Home Assistant 2026.12.3, riuscita. Il Marketplace offre però f479b93 del ramo principale, non il candidato in develop. Anche il comando Installa un'altra versione ha offerto solamente f479b93; finestra annullata senza installare nulla.
+- Creato un backup completo locale prima della migrazione; verificati il tipo completo, la leggibilità del backup, il controllo gzip dell'archivio Home Assistant e la presenza di registri entità, dispositivi, voci di configurazione e automazioni. Non effettuato un ripristino reale. Nessuna disinstallazione sul sistema attivo.
+- Per completare la prova reale di distribuzione occorre rendere disponibile nel Marketplace un candidato verificato. Il proprietario ha scelto di non pubblicare ancora neppure una prerelease, e di eseguire l'eventuale migrazione sul sistema reale soltanto dopo backup completo verificato. Il ramo principale e i tag rimangono invariati; non usare il commit vecchio come sostituto della build candidata.
+
 ## 7. Sviluppo, crediti e licenza
 
 Il lavoro di sviluppo rimane in `develop`; il ramo `main` e i tag stabili si aggiornano solo dopo revisione e collaudo. Le procedure di sviluppo originali sono descritte in [CONTRIBUTING.md](../CONTRIBUTING.md) e nel [README](../README.md).
