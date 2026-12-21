@@ -52,6 +52,10 @@ class CandyStatusNotReady(aiohttp.ClientError):
     """The appliance replied but did not yet provide telemetry."""
 
 
+class CandyStatisticsNotReady(aiohttp.ClientError):
+    """The statistics endpoint replied without providing counters."""
+
+
 _raw_parent_map = json.loads(
     (Path(__file__).parent / "parent_to_program.json").read_text(encoding="utf-8")
 )
@@ -450,6 +454,12 @@ class CandyClient:
         _LOGGER.debug(resp_json)
 
         if "statusCounters" not in resp_json:
+            if resp_json in ({"response": "ERROR"}, {"response": "NO GET"}):
+                # Observed on the statistics endpoint during appliance startup.
+                # Retry the read within the existing bounded timeout, never a cycle command.
+                raise CandyStatisticsNotReady(
+                    "Unable to parse statistics response: missing statusCounters key"
+                )
             raise Exception(
                 "Unable to parse statistics response: missing statusCounters key",
                 resp_json,
