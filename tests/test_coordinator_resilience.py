@@ -9,11 +9,16 @@ Validates coordinator behavior under:
 
 from __future__ import annotations
 
+import asyncio
+from datetime import timedelta
+import json
 from unittest.mock import patch
 
 import aiohttp
-import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import (
@@ -27,6 +32,7 @@ from custom_components.candy.client import CandyStatusNotReady
 from custom_components.candy.client.model import (
     MachineState,
     OvenState,
+    WashingMachineStatistics,
     WineCoolerState,
 )
 from custom_components.candy.const import (
@@ -34,6 +40,7 @@ from custom_components.candy.const import (
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_MAINTENANCE_ENABLED,
     DATA_KEY_COORDINATOR,
+    DATA_KEY_STATS_COORDINATOR,
     DATA_KEY_WRITE_PENDING,
 )
 
@@ -507,6 +514,15 @@ async def test_no_get_uses_retryable_exception(
         with pytest.raises(CandyStatusNotReady):
             await client.status()
 
+    with patch.object(
+        client,
+        "fetch_raw_status",
+        side_effect=[{"response": "NO GET"}, json.loads(_STATUS_WASH_IDLE)],
+    ) as reads:
+        status = await client.status_with_retry()
+        assert status.machine_state == MachineState.IDLE
+        assert reads.await_count == 2
+
 
 async def test_tested_washer_uses_minutes_and_active_poll_interval(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
@@ -527,3 +543,75 @@ async def test_tested_washer_uses_minutes_and_active_poll_interval(
     assert coordinator.data.remaining_minutes == 14
     assert coordinator.update_interval == SCAN_INTERVAL_ACTIVE_TESTED_WASHER
     assert coordinator.status_fresh
+
+
+async def test_no_get_recovers_from_scheduled_poll_without_manual_refresh(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
+) -> None:
+    """Five failing automatic polls must preserve cache; the sixth must recover."""
+    entry = await init_integration(
+        hass, aioclient_mock, _STATUS_WASH_IDLE, statistics_response=_STATS_MOCK
+    )
+    coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR]
+    client = hass.data[DOMAIN][entry.entry_id]["client"]
+    previous_read = coordinator.last_successful_read
+    assert coordinator.status_fresh
+
+    replies = [{"response": "NO GET"}] * 5 + [json.loads(_STATUS_WASH_IDLE)]
+    with patch.object(client, "fetch_raw_status", side_effect=replies) as reads:
+        for index in range(6):
+            freezer.tick(delta=coordinator.update_interval + timedelta(seconds=1))
+            async_fire_time_changed(hass, dt_util.utcnow())
+            await hass.async_block_till_done()
+            assert reads.await_count == index + 1
+            sensor = hass.states.get("sensor.washing_machine")
+            assert sensor
+            assert sensor.state == "Idle"
+            if index < 5:
+                assert not coordinator.status_fresh
+                assert not sensor.attributes["telemetry_confirmed"]
+                assert coordinator.last_successful_read == previous_read
+            else:
+                assert coordinator.status_fresh
+                assert sensor.attributes["telemetry_confirmed"]
+                assert coordinator.last_successful_read > previous_read
+
+
+async def test_concurrent_statistics_requests_wait_for_one_fresh_read(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A maintenance completion caller must not read old data during another refresh."""
+    entry = await init_integration(
+        hass, aioclient_mock, _STATUS_WASH_IDLE, statistics_response=_STATS_MOCK
+    )
+    data = hass.data[DOMAIN][entry.entry_id]
+    stats = data[DATA_KEY_STATS_COORDINATOR]
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def get_fresh_statistics():
+        entered.set()
+        await release.wait()
+        return WashingMachineStatistics(
+            total_cycles=51,
+            total_drying_cycles=0,
+            drying_cotton_cycles=0,
+            drying_synthetic_cycles=0,
+        )
+
+    with patch.object(
+        data["client"], "statistics_with_retry", side_effect=get_fresh_statistics
+    ) as fetch:
+        first = asyncio.create_task(stats.async_request_refresh())
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        second = asyncio.create_task(stats.async_request_refresh())
+        try:
+            await asyncio.sleep(0)
+            assert not first.done()
+            assert not second.done()
+        finally:
+            release.set()
+            await asyncio.gather(first, second)
+        assert fetch.await_count == 1
+    assert stats.data.total_cycles == 51
+    assert data.get(DATA_KEY_WRITE_PENDING, 0) == 0
