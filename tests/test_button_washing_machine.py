@@ -329,6 +329,12 @@ async def test_start_button_unavailable_after_failed_update(
     assert hass.states.get(entity_id).state == "unavailable"
 
     coordinator.last_update_success = True
+    coordinator.status_confirmed = False
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "unavailable"
+
+    coordinator.status_confirmed = True
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state != "unavailable"
