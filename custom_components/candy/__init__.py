@@ -388,7 +388,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     # This washer-dryer firmware reports RemTime in minutes, unlike the
     # seconds-based washing-machine protocol used by other models.
     remaining_time_in_minutes = (
-        interface_type.upper() == "3D_DUAL"
+        str(interface_type or "").strip().upper() == "3D_DUAL"
         and str(config_entry.data.get(CONF_KEY_DEVICE_MODEL, "")).strip().upper()
         == "CBDO485TWME/1-S"
     )
@@ -450,6 +450,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             fetch = client.status() if can_infer_off else client.status_with_retry()
             async with async_timeout.timeout(poll_timeout):
                 status = await fetch
+                coordinator.status_confirmed = True
                 _LOGGER.debug("Fetched status: %s", status)
                 last_known_status = status
                 consecutive_timeouts = 0
@@ -457,6 +458,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 coordinator.sync_autodose_state(status)
                 return status
         except (TimeoutError, aiohttp.ClientError) as err:
+            coordinator.status_confirmed = False
             consecutive_timeouts += 1
             is_dw = bool(
                 config_entry.data.get(CONF_KEY_IS_DISHWASHER)
@@ -499,6 +501,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 return last_known_status
             raise UpdateFailed(f"Error communicating with API: {err!r}") from err
         except Exception as err:
+            coordinator.status_confirmed = False
             raise UpdateFailed(f"Error communicating with API: {err!r}") from err
 
     coordinator = CandyDataUpdateCoordinator(
