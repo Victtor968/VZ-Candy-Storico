@@ -506,7 +506,7 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
     def available(self) -> bool:
         return (
             super().available
-            and getattr(self.coordinator, "status_confirmed", False)
+            and getattr(self.coordinator, "status_fresh", False)
             and self.hass.data[DOMAIN][self.config_id].get(
                 DATA_KEY_WRITE_PENDING, 0
             ) == 0
