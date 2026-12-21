@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import aiohttp
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
@@ -28,7 +29,12 @@ from custom_components.candy import (
     SCAN_INTERVAL_RESTING,
     SCAN_INTERVAL_RESTING_DISHWASHER,
 )
-from custom_components.candy.client import CandyStatisticsNotReady, CandyStatusNotReady
+from custom_components.candy.client import (
+    CandyClient,
+    CandyStatisticsNotReady,
+    CandyStatisticsPrepareRejected,
+    CandyStatusNotReady,
+)
 from custom_components.candy.client.model import (
     MachineState,
     OvenState,
@@ -677,3 +683,87 @@ async def test_statistics_firmware_error_preserves_cache_and_releases_lock(
 
     await coordinator.async_refresh()
     assert coordinator.status_fresh
+
+
+@pytest.mark.parametrize("encrypted", [False, True])
+async def test_rejected_statistics_prepare_skips_get(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, encrypted: bool
+) -> None:
+    """The tested firmware rejects preparation; do not hold the transport lock."""
+    key = "0123456789ABCDEF"
+    client = CandyClient(
+        async_get_clientsession(hass),
+        TEST_IP,
+        key,
+        encrypted,
+        "3D_DUAL",
+        strict_legacy_statistics_prepare=True,
+    )
+    reply = '{"response":"ERROR"}'
+    if encrypted:
+        reply = bytes(
+            value ^ ord(key[index % len(key)])
+            for index, value in enumerate(reply.encode())
+        ).hex()
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-prepareStatistics.json?encrypted={int(encrypted)}",
+        text=reply,
+    )
+    with pytest.raises(CandyStatisticsPrepareRejected):
+        await client.fetch_raw_statistics()
+    assert aioclient_mock.call_count == 1
+
+
+async def test_legacy_statistics_prepare_unchanged_for_other_models(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Do not impose the model-specific behavior on other legacy firmware."""
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-prepareStatistics.json?encrypted=0",
+        text='{"response":"ERROR"}',
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-getStatistics.json?encrypted=0",
+        text='{"statusCounters":{"Temp0to30":"51"}}',
+    )
+    with patch("custom_components.candy.client.STATISTICS_PREPARATION_DELAY", 0):
+        stats = await client.fetch_statistics()
+    assert stats.total_cycles == 51
+    assert aioclient_mock.call_count == 2
+
+
+async def test_rejected_statistics_prepare_keeps_confirmed_telemetry(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A rejected statistics handshake must not change actual status or counters."""
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        _STATUS_WASH_IDLE,
+        statistics_response='{"statusCounters":{"Temp0to30":"51"}}',
+        extra_config_data={
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+        },
+    )
+    data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = data[DATA_KEY_COORDINATOR]
+    statistics = data[DATA_KEY_STATS_COORDINATOR]
+    assert data["client"].strict_legacy_statistics_prepare
+    assert statistics.data.total_cycles == 51
+    assert coordinator.status_fresh
+    previous_read = coordinator.last_successful_read
+    with patch.object(
+        data["client"],
+        "statistics_with_retry",
+        side_effect=CandyStatisticsPrepareRejected(
+            "Appliance rejected prepareStatistics"
+        ),
+    ):
+        await statistics.async_refresh()
+    assert statistics.data.total_cycles == 51
+    assert coordinator.last_successful_read == previous_read
+    assert coordinator.status_fresh
+    assert not coordinator.statistics_pending
+    assert data.get(DATA_KEY_WRITE_PENDING, 0) == 0
