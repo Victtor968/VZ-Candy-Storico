@@ -3,7 +3,7 @@ from unittest.mock import patch
 import aiohttp
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import pytest
-from pytest_homeassistant_custom_component.common import load_fixture
+from pytest_homeassistant.common import load_fixture
 
 from custom_components.candy.client import (
     DEFAULT_CLIENT_TIMEOUT,

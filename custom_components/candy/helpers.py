@@ -6,8 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    restore_state,
+)
 from homeassistant.helpers.entity import DeviceInfo
 
 from .client import is_legacy_dishwasher, is_modern_dishwasher, parse_wash_programs
@@ -434,28 +438,42 @@ def find_dishwasher_program(
     return None
 
 
+def _last_counter_state(hass: HomeAssistant, entity_id: str) -> State | None:
+    """Prefer a live counter, then use the RestoreSensor data saved by HA."""
+    state = hass.states.get(entity_id)
+    if state is not None and state.state.isdecimal():
+        return state
+
+    restore_data = restore_state.async_get(hass)
+    if (
+        get_stored_state := getattr(restore_data, "async_get_stored_state", None)
+    ) is None:
+        # Older Core versions indexed stored states directly by entity ID.
+        stored = getattr(restore_data, "last_states", {}).get(entity_id)
+    else:
+        stored = get_stored_state(entity_id)
+    if stored is not None and stored.state.state.isdecimal():
+        return stored.state
+    return None
+
+
 def restore_last_known_statistics(
     hass: HomeAssistant,
     config_entry_id: str,
     is_dishwasher: bool,
 ) -> WashingMachineStatistics | DishwasherStatistics | None:
-    """Read the persisted total-cycles value from HA's state machine.
-
-    Returns a WashingMachineStatistics or DishwasherStatistics populated from the
-    last known sensor state, or None if the entity was never registered or its state
-    is not a valid integer.
-    """
+    """Recover counters from registered sensors before a new firmware read."""
     registry = er.async_get(hass)
     if is_dishwasher:
         unique_id = UNIQUE_ID_DISHWASHER_TOTAL_CYCLES.format(config_entry_id)
         entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
         if entity_id is None:
             return None
-        state = hass.states.get(entity_id)
-        if state is None or not state.state.isdigit():
+        state = _last_counter_state(hass, entity_id)
+        if state is None:
             return None
         _LOGGER.debug(
-            "Restored total_cycles from HA state machine: %s = %s",
+            "Restored total_cycles from HA sensor state: %s = %s",
             entity_id,
             state.state,
         )
@@ -465,11 +483,11 @@ def restore_last_known_statistics(
     entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
     wash_cycles: int | None = None
     if entity_id is not None:
-        state = hass.states.get(entity_id)
-        if state is not None and state.state.isdigit():
+        state = _last_counter_state(hass, entity_id)
+        if state is not None:
             wash_cycles = int(state.state)
             _LOGGER.debug(
-                "Restored total_cycles from HA state machine: %s = %s",
+                "Restored total_cycles from HA sensor state: %s = %s",
                 entity_id,
                 state.state,
             )
@@ -481,14 +499,14 @@ def restore_last_known_statistics(
     synthetic_cycles = 0
     has_dry_cycles = False
     if dry_entity_id is not None:
-        dry_state = hass.states.get(dry_entity_id)
-        if dry_state is not None and dry_state.state.isdigit():
+        dry_state = _last_counter_state(hass, dry_entity_id)
+        if dry_state is not None:
             dry_cycles = int(dry_state.state)
             cotton_cycles = int(dry_state.attributes.get("cotton_cycles", 0))
             synthetic_cycles = int(dry_state.attributes.get("synthetic_cycles", 0))
             has_dry_cycles = True
             _LOGGER.debug(
-                "Restored total_drying_cycles from HA state machine: %s = %s",
+                "Restored total_drying_cycles from HA sensor state: %s = %s",
                 dry_entity_id,
                 dry_state.state,
             )

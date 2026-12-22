@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry, load_fixture
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import DOMAIN
 from custom_components.candy.const import (
@@ -358,7 +358,9 @@ async def test_dishwasher_device_triggers(
     )
 
     dev_reg = dr.async_get(hass)
-    device = dev_reg.async_get_device(identifiers={(DOMAIN, modern_entry.entry_id)})
+    device = dev_reg.async_get_device_by_identifier(
+        (DOMAIN, modern_entry.entry_id), modern_entry.entry_id
+    )
     assert device is not None
 
     triggers = await async_get_triggers(hass, device.id)

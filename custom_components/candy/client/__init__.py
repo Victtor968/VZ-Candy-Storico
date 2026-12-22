@@ -8,7 +8,6 @@ from typing import Any
 import aiohttp
 from aiohttp import ClientSession
 from aiolimiter import AsyncLimiter
-import async_timeout
 import backoff
 
 from .decryption import Encryption, decrypt, find_key
@@ -318,7 +317,7 @@ class CandyClient:
 
         # 1. Telemetry status (/http-read.json)
         try:
-            async with async_timeout.timeout(7):
+            async with asyncio.timeout(7):
                 telemetry = await self.fetch_raw_status()
                 endpoints["http-read.json"] = telemetry
         except Exception as err:
@@ -342,7 +341,7 @@ class CandyClient:
         ) or (is_dw and not is_unsupported_dw)
         if has_stats_support:
             try:
-                async with async_timeout.timeout(30):
+                async with asyncio.timeout(30):
                     stats_data = await self.fetch_raw_statistics()
                     endpoints["http-getStatistics.json"] = stats_data
             except Exception as err:
@@ -416,7 +415,7 @@ class CandyClient:
         async with (
             self._lock,
             _LIMITER,
-            async_timeout.timeout(5),
+            asyncio.timeout(5),
             self.session.get(
                 url,
                 headers={"Connection": "close"},

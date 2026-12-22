@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import async_timeout
-from homeassistant import data_entry_flow
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow
 from homeassistant.const import CONF_IP_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-import voluptuous as vol
 
+from . import validation as vol
 from .client.cloud import SimplyFiCloudError, fetch_appliance_data
 from .config_flow import CLOUD_SCHEMA, _language_schema, apply_cloud_appliance_data
 from .const import CONF_KEY_PROGRAM_LANGUAGE, DOMAIN, LEGACY_DISHWASHER_CONTROL_ENTITIES
+
+if TYPE_CHECKING:
+    from homeassistant.components.repairs import RepairsFlowResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,7 +34,7 @@ class DishwasherFullControlRepairFlow(RepairsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Let the user choose between Full Control login or keeping Read-Only."""
         entry = self.hass.config_entries.async_get_entry(self._entry_id)
         if entry is None:
@@ -46,7 +48,7 @@ class DishwasherFullControlRepairFlow(RepairsFlow):
 
     async def async_step_switch_to_full_control(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Collect Simply-Fi credentials and fetch cloud data for Full Control."""
         entry = self.hass.config_entries.async_get_entry(self._entry_id)
         if entry is None:
@@ -59,7 +61,7 @@ class DishwasherFullControlRepairFlow(RepairsFlow):
 
         errors: dict[str, str] = {}
         try:
-            async with async_timeout.timeout(30):
+            async with asyncio.timeout(30):
                 appliance = await fetch_appliance_data(
                     session=async_get_clientsession(self.hass),
                     email=user_input["email"],
@@ -94,7 +96,7 @@ class DishwasherFullControlRepairFlow(RepairsFlow):
 
     async def async_step_language(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Choose appliance language, save updated entry data, and reload."""
         entry = self.hass.config_entries.async_get_entry(self._entry_id)
         if entry is None:
@@ -121,7 +123,7 @@ class DishwasherFullControlRepairFlow(RepairsFlow):
 
     async def async_step_keep_read_only(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Remove orphaned <= 1.7.0 control entities and keep Read-Only mode."""
         entry = self.hass.config_entries.async_get_entry(self._entry_id)
         if entry is None:

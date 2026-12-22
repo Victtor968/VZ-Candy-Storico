@@ -6,7 +6,8 @@ from homeassistant import config_entries, data_entry_flow
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import CONF_KEY_USE_ENCRYPTION, DOMAIN
 from custom_components.candy.client import Encryption
@@ -896,7 +897,9 @@ async def test_modern_dishwasher_options_flow_shows_dishwasher_settings(hass):
     assert entry.data[CONF_KEY_DISHWASHER_REMEMBER_LAST_CYCLE] is True
 
 
-async def test_modern_dishwasher_config_flow_onboarding(hass):
+async def test_modern_dishwasher_config_flow_onboarding(
+    hass, aioclient_mock: AiohttpClientMocker
+):
     """Full onboarding flow for a modern dishwasher through dishwasher_settings and maintenance."""
     flow = ConfigFlow()
     flow.hass = hass
@@ -920,6 +923,13 @@ async def test_modern_dishwasher_config_flow_onboarding(hass):
     assert res_lang["type"] == data_entry_flow.FlowResultType.FORM
     assert res_lang["step_id"] == "dishwasher_settings"
 
+    expected_urls = [
+        f"http://192.168.0.77/http-write.json?encrypted=0&{command}"
+        for command in ["HL=4", "LC=0"]
+    ]
+    for url in expected_urls:
+        aioclient_mock.get(url, text='{"response":"SUCCESS"}')
+
     # Step dishwasher_settings -> advances to maintenance
     res_settings = await flow.async_step_dishwasher_settings(
         user_input={
@@ -930,6 +940,7 @@ async def test_modern_dishwasher_config_flow_onboarding(hass):
     )
     assert res_settings["type"] == data_entry_flow.FlowResultType.FORM
     assert res_settings["step_id"] == "maintenance"
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == expected_urls
 
     # Step maintenance -> enables maintenance -> advances to maintenance_types
     res_maint = await flow.async_step_maintenance(
@@ -2906,7 +2917,9 @@ async def test_modern_dishwasher_config_flow_read_only_with_maintenance(hass):
     assert flow._config_data[CONF_KEY_MAINTENANCE_ENABLED] is True
 
 
-async def test_modern_dishwasher_config_flow_full_control_maintenance_disabled(hass):
+async def test_modern_dishwasher_config_flow_full_control_maintenance_disabled(
+    hass, aioclient_mock: AiohttpClientMocker, caplog: pytest.LogCaptureFixture
+):
     """Modern dishwasher in Full Control with maintenance disabled creates entry immediately."""
     flow = ConfigFlow()
     flow.hass = hass
@@ -2929,6 +2942,13 @@ async def test_modern_dishwasher_config_flow_full_control_maintenance_disabled(h
     )
     assert res_lang["step_id"] == "dishwasher_settings"
 
+    expected_urls = [
+        f"http://192.168.0.77/http-write.json?encrypted=0&{command}"
+        for command in ["BM=1", "LC=1"]
+    ]
+    aioclient_mock.get(expected_urls[0], status=503, text="Unavailable")
+    aioclient_mock.get(expected_urls[1], text='{"response":"SUCCESS"}')
+
     # Step dishwasher_settings -> advances to maintenance
     res_settings = await flow.async_step_dishwasher_settings(
         user_input={
@@ -2938,6 +2958,9 @@ async def test_modern_dishwasher_config_flow_full_control_maintenance_disabled(h
         }
     )
     assert res_settings["step_id"] == "maintenance"
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == expected_urls
+    assert "Failed to dispatch initial buzzer setting" in caplog.text
+    assert "HTTP 503" in caplog.text
 
     # Step maintenance -> user disables maintenance -> creates entry without checkup
     res_maint = await flow.async_step_maintenance(

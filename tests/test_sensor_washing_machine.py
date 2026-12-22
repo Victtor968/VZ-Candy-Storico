@@ -6,18 +6,19 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorExtraStored
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import (
+    area_registry,
     device_registry,
     device_registry as dr,
     entity_registry,
     entity_registry as er,
 )
 import pytest
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     load_fixture,
     mock_restore_cache_with_extra_data,
 )
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import (
     CONF_KEY_USE_ENCRYPTION,
@@ -512,7 +513,9 @@ async def test_main_sensor_device_info(
     assert device
     assert device.manufacturer == "Candy"
     assert device.name == "Washing machine"
-    assert device.suggested_area == "Bathroom"
+    assert device.area_id is not None
+    area = area_registry.async_get(hass).async_get_area(device.area_id)
+    assert area is not None and area.name == "Bathroom"
 
 
 async def test_sensors_device_info(
@@ -1201,7 +1204,9 @@ async def test_washer_dryer_sensor_setup(
     )
 
     dev_reg = device_registry.async_get(hass)
-    device = dev_reg.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    device = dev_reg.async_get_device_by_identifier(
+        (DOMAIN, entry.entry_id), entry.entry_id
+    )
     assert device is not None
     assert device.name == "Washer dryer"
     assert device.manufacturer == "Hoover"
@@ -1293,7 +1298,9 @@ async def test_washer_dryer_sensor_not_created_for_washing_machine(
     )
 
     dev_reg = device_registry.async_get(hass)
-    device = dev_reg.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    device = dev_reg.async_get_device_by_identifier(
+        (DOMAIN, entry.entry_id), entry.entry_id
+    )
     assert device is not None
     assert device.name == "Washing machine"
     assert device.manufacturer == "Candy"
@@ -1569,9 +1576,9 @@ def test_candy_base_sensor_device_info_and_abstractmethods() -> None:
     )
     sensor = CandyWashingMachineSensor(MagicMock(), entry)
     info = sensor.device_info
-    assert info["connections"] == {(dr.CONNECTION_NETWORK_MAC, "AA:BB:CC:DD:EE:FF")}
-    assert info["model"] == "ModelX"
-    assert info["serial_number"] == "SN12345"
+    assert info.connections == {(dr.CONNECTION_NETWORK_MAC, "AA:BB:CC:DD:EE:FF")}
+    assert info.model == "ModelX"
+    assert info.serial_number == "SN12345"
 
     assert CandyBaseSensor.device_name(sensor) is None
     assert CandyBaseSensor.suggested_area(sensor) is None

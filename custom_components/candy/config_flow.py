@@ -7,7 +7,6 @@ from collections.abc import Callable, Coroutine
 import logging
 from typing import Any
 
-import async_timeout
 from homeassistant import config_entries
 from homeassistant.components.network import async_get_source_ip
 from homeassistant.config_entries import ConfigFlowResult
@@ -21,8 +20,8 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
     SelectSelectorMode,
 )
-import voluptuous as vol
 
+from . import validation as vol
 from .client import (
     CandyClient,
     detect_encryption,
@@ -929,7 +928,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         errors: dict[str, str] = {}
         try:
-            async with async_timeout.timeout(30):
+            async with asyncio.timeout(30):
                 appliance = await fetch_appliance_data(
                     session=async_get_clientsession(self.hass),
                     email=user_input["email"],
@@ -1086,7 +1085,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 source_ip = await async_get_source_ip(self.hass)
                 if source_ip:
                     subnet = _get_local_subnet(source_ip)
-                    async with async_timeout.timeout(15):
+                    async with asyncio.timeout(15):
                         self._discovered = await discover_devices(session, subnet)
             except Exception:  # pylint: disable=broad-except
                 _LOGGER.debug("LAN discovery failed, falling back to manual entry")
@@ -1139,7 +1138,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
         errors: dict[str, str] = {}
 
         try:
-            async with async_timeout.timeout(40):
+            async with asyncio.timeout(40):
                 encryption_type, key = await detect_encryption(
                     session=async_get_clientsession(self.hass),
                     device_ip=ip,
@@ -1171,7 +1170,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 use_encryption=self._config_data.get(CONF_KEY_USE_ENCRYPTION, False),
                 interface_type="",
             )
-            async with async_timeout.timeout(10):
+            async with asyncio.timeout(10):
                 status = await client.status()
             self._is_washing_machine = isinstance(status, WashingMachineStatus)
             self._is_tumble_dryer = isinstance(status, TumbleDryerStatus)
@@ -1182,7 +1181,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 self._is_dishwasher = False
             if self._is_washing_machine:
                 try:
-                    async with async_timeout.timeout(20):
+                    async with asyncio.timeout(20):
                         stats = await client.statistics_with_retry()
                     self._total_cycles = stats.total_cycles
                 except Exception:  # pylint: disable=broad-except
@@ -1276,7 +1275,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
 
         errors: dict[str, str] = {}
         try:
-            async with async_timeout.timeout(30):
+            async with asyncio.timeout(30):
                 appliance = await fetch_appliance_data(
                     session=async_get_clientsession(self.hass),
                     email=user_input["email"],

@@ -15,12 +15,14 @@ import json
 from unittest.mock import patch
 
 import aiohttp
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import (
     DOMAIN,
@@ -44,10 +46,13 @@ from custom_components.candy.client.model import (
 from custom_components.candy.const import (
     CONF_KEY_DEVICE_MODEL,
     CONF_KEY_INTERFACE_TYPE,
+    CONF_KEY_IS_WASHER_DRYER,
     CONF_KEY_MAINTENANCE_ENABLED,
     DATA_KEY_COORDINATOR,
     DATA_KEY_STATS_COORDINATOR,
     DATA_KEY_WRITE_PENDING,
+    UNIQUE_ID_WASH_DRY_TOTAL_CYCLES,
+    UNIQUE_ID_WASH_TOTAL_CYCLES,
 )
 
 from .common import TEST_IP, init_integration
@@ -838,3 +843,91 @@ async def test_code_255_preserved_without_false_warning_for_verified_model(
         is expect_warning
     )
     assert not notify.called
+
+
+async def test_rejected_statistics_restores_confirmed_washer_dryer_counters(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Reload with rejected statistics preserves the last confirmed wash/dry totals."""
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        _STATUS_WASH_IDLE,
+        statistics_response=(
+            '{"statusCounters":{"Temp0to30":"51","DryCotton60":"2","DrySynt60":"3"}}'
+        ),
+        extra_config_data={
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+            CONF_KEY_IS_WASHER_DRYER: True,
+        },
+    )
+    registry = er.async_get(hass)
+    wash_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, UNIQUE_ID_WASH_TOTAL_CYCLES.format(entry.entry_id)
+    )
+    dry_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, UNIQUE_ID_WASH_DRY_TOTAL_CYCLES.format(entry.entry_id)
+    )
+    assert wash_id and dry_id
+    assert hass.states.get(wash_id).state == "51"
+    assert hass.states.get(dry_id).attributes["cotton_cycles"] == 2
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json?encrypted=0", text=_STATUS_WASH_IDLE
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-prepareStatistics.json?encrypted=0",
+        text='{"response":"ERROR"}',
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_STATS_COORDINATOR]
+    await coordinator.async_refresh()
+
+    wash = hass.states.get(wash_id)
+    dry = hass.states.get(dry_id)
+    assert wash is not None and dry is not None
+    assert wash.state == "51" and dry.state == "5"
+    assert wash.attributes["statistics_status"] == "firmware_rejected_cached"
+    assert dry.attributes["cotton_cycles"] == 2
+    assert dry.attributes["synthetic_cycles"] == 3
+    assert coordinator.data.total_drying_cycles == 5
+    assert not any(
+        "http-getStatistics.json" in str(call[1]) for call in aioclient_mock.mock_calls
+    )
+
+
+async def test_initial_no_get_defers_setup_until_telemetry_recovers(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
+) -> None:
+    """A first NO GET never registers synthetic, confirmed appliance telemetry."""
+    entry = await init_integration(
+        hass, aioclient_mock, '{"response":"NO GET"}', statistics_response=_STATS_MOCK
+    )
+    registry = er.async_get(hass)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not er.async_entries_for_config_entry(registry, entry.entry_id)
+    assert entry.entry_id not in hass.data.get(DOMAIN, {})
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json?encrypted=0", text=_STATUS_WASH_IDLE
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-prepareStatistics.json?encrypted=0",
+        text='{"response":"SUCCESS"}',
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-getStatistics.json?encrypted=0", text=_STATS_MOCK
+    )
+    freezer.tick(delta=timedelta(seconds=6))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert er.async_entries_for_config_entry(registry, entry.entry_id)
+    assert hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR].status_fresh

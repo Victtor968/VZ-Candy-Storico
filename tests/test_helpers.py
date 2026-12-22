@@ -2,8 +2,9 @@ from unittest.mock import MagicMock, patch
 
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.typing import Undefined
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.candy import CONF_KEY_USE_ENCRYPTION
 from custom_components.candy.client import supports_dishwasher_statistics
@@ -85,8 +86,8 @@ def test_wash_device_info_with_mac_address():
         },
     )
     info = wash_device_info(entry)
-    assert "connections" in info
-    assert (dr.CONNECTION_NETWORK_MAC, "AA:BB:CC:DD:EE:FF") in info["connections"]
+    assert info.connections is not Undefined
+    assert (dr.CONNECTION_NETWORK_MAC, "AA:BB:CC:DD:EE:FF") in info.connections
 
 
 def test_wash_device_info_full_control():
@@ -103,9 +104,9 @@ def test_wash_device_info_full_control():
         },
     )
     info = wash_device_info(entry)
-    assert info["model"] == "RO41274DWMSE"
-    assert info["serial_number"] == "SN123456"
-    assert "hw_version" not in info
+    assert info.model == "RO41274DWMSE"
+    assert info.serial_number == "SN123456"
+    assert info.hw_version is Undefined
 
 
 def test_wash_device_info_washer_dryer_hoover():
@@ -121,8 +122,8 @@ def test_wash_device_info_washer_dryer_hoover():
     )
     assert wash_device_name(entry) == "Washer dryer"
     info = wash_device_info(entry)
-    assert info["name"] == "Washer dryer"
-    assert info["manufacturer"] == "Hoover"
+    assert info.name == "Washer dryer"
+    assert info.manufacturer == "Hoover"
 
 
 def test_get_wash_error_notification_strings():
@@ -354,11 +355,11 @@ def test_dryer_device_info():
         },
     )
     info = dryer_device_info(entry)
-    assert info["name"] == "Tumble dryer"
-    assert info["manufacturer"] == "Hoover"
-    assert (dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66") in info["connections"]
-    assert info["model"] == "DXOH9A2TCE"
-    assert info["serial_number"] == "SN999888"
+    assert info.name == "Tumble dryer"
+    assert info.manufacturer == "Hoover"
+    assert (dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66") in info.connections
+    assert info.model == "DXOH9A2TCE"
+    assert info.serial_number == "SN999888"
 
 
 def test_dryer_device_info_default_brand():
@@ -367,7 +368,7 @@ def test_dryer_device_info_default_brand():
         data={CONF_KEY_BRAND: ""},
     )
     info = dryer_device_info(entry)
-    assert info["manufacturer"] == "Candy"
+    assert info.manufacturer == "Candy"
 
 
 def test_remote_control_enabled():

@@ -1,0 +1,43 @@
+name: vz-candy-ha-2026-12-3
+
+services:
+  test:
+    image: vz-candy-test:ha-2026.12.3
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace
+        read_only: true
+    command:
+      - python
+      - -m
+      - pytest
+      - -o
+      - addopts=
+      - -p
+      - no:cacheprovider
+      - -ra
+      - --cov=custom_components.candy
+      - --cov-report=term-missing
+
+  runtime:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3@sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PYTHONPATH: /workspace
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace
+        read_only: true
+    entrypoint: [python, /workspace/docker/check_ha_runtime.py]

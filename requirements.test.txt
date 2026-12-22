@@ -1,9 +1,10 @@
 # Test dependencies for Candy Simply-Fi Home Assistant Integration
 -r requirements.txt
 
-pytest-homeassistant-custom-component>=0.13.285
-pytest>=8.3.4
-pytest-asyncio>=0.24.0
+pytest-homeassistant==2026.12.3
+# The official plugin also patches Bluetooth globally, even for non-Bluetooth tests.
+# Its 2026.12.3 Bluetooth extra uses this version; newer versions removed the patched API.
+habluetooth==7.2.1
 pytest-cov>=6.0.0
 coverage>=7.6.8
 freezegun>=1.5.1

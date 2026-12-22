@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.candy.client.model import DishwasherStatus
 from custom_components.candy.const import (

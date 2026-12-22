@@ -12,7 +12,6 @@ from typing import Any, cast
 from urllib.parse import quote, urlencode
 
 import aiohttp
-import async_timeout
 from homeassistant.components.persistent_notification import (
     async_create as pn_async_create,
     async_dismiss as pn_async_dismiss,
@@ -216,14 +215,7 @@ def _restore_last_known_status(
     | WineCoolerStatus
     | None
 ):
-    """Try to reconstruct the last known device status from HA's entity registry and state machine.
-
-    HA restores entity states from the recorder database on startup, so even before
-    the integration successfully polls the device, we can read the last persisted state.
-    This allows the integration to load gracefully when the device is offline at startup.
-
-    Returns a minimal synthetic "Off" status object if restoration succeeds, else None.
-    """
+    """Infer a synthetic offline status from the registered appliance entity type."""
     registry = er.async_get(hass)
 
     # Map each "main" unique_id to a factory for a synthetic offline status
@@ -414,10 +406,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
 
     await er.async_migrate_entries(hass, config_entry.entry_id, _migrate_unique_ids)
 
-    # Attempt to restore the last known status from HA's entity registry + state machine.
-    # HA persists entity states in its recorder database and restores them on startup,
-    # so we can read the last known device type and pre-populate last_known_status.
-    # This allows the integration to load gracefully even when the device is offline.
+    # A registered entity identifies the appliance type even before it responds.
+    # Use an unconfirmed offline status so an existing entry can load without it.
     last_known_status = _restore_last_known_status(hass, config_entry.entry_id)
     if last_known_status is not None:
         _LOGGER.debug(
@@ -453,7 +443,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             # Use a single attempt (no backoff) when we can fall back to a cached Off status —
             # retrying a connection error against an offline device just wastes time at startup.
             fetch = client.status() if can_infer_off else client.status_with_retry()
-            async with async_timeout.timeout(poll_timeout):
+            async with asyncio.timeout(poll_timeout):
                 status = await fetch
                 coordinator.confirm_status_read()
                 _LOGGER.debug("Fetched status: %s", status)
@@ -576,7 +566,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             coordinator.statistics_pending = True
             try:
                 coordinator.async_update_listeners()
-                async with async_timeout.timeout(40):
+                async with asyncio.timeout(40):
                     stats = cast(
                         WashingMachineStatistics,
                         await client.statistics_with_retry(),
@@ -809,7 +799,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                     domain_data.get(DATA_KEY_WRITE_PENDING, 0) + 1
                 )
                 try:
-                    async with async_timeout.timeout(40):
+                    async with asyncio.timeout(40):
                         stats = cast(
                             DishwasherStatistics,
                             await client.statistics_with_retry(),
