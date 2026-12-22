@@ -37,6 +37,7 @@ from custom_components.candy.const import (
     CONF_KEY_CHECKUP_ENABLED,
     CONF_KEY_CHECKUP_PENDING,
     CONF_KEY_CHECKUP_SCHEDULE,
+    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_DOWNLOADABLE_PROGRAMS,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_IS_WASHER_DRYER,
@@ -47,6 +48,7 @@ from custom_components.candy.const import (
     DATA_KEY_CLIENT,
     DATA_KEY_COORDINATOR,
     DATA_KEY_WRITE_PENDING,
+    DRY_TARGET_30_MIN,
     DRY_TARGET_CUPBOARD_DRY,
     DRY_TARGET_EXTRA_DRY,
     DRY_TARGET_IRON_DRY,
@@ -4342,6 +4344,182 @@ async def test_start_button_records_washer_start_diagnostics(
     assert "Option=2 Dry=- outcome=http_200_without_rejection" in write
     assert telemetry == f"Washer start {write.split()[2]} first_DryT=0"
     assert hass.data[DOMAIN][entry.entry_id][DATA_KEY_WRITE_PENDING] == 0
+
+
+@pytest.mark.parametrize(
+    ("model", "interface", "program_type", "target", "delay", "dry_param"),
+    [
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_CUPBOARD_DRY,
+            120,
+            ("Dry", "2"),
+            id="delayed-cupboard",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_IRON_DRY,
+            120,
+            ("Dry", "3"),
+            id="delayed-iron",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_CUPBOARD_DRY,
+            0,
+            ("Dry", "2"),
+            id="immediate-cupboard",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_IRON_DRY,
+            0,
+            ("Dry", "3"),
+            id="immediate-iron",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASHING,
+            DRY_TARGET_NO_DRY,
+            120,
+            ("Option", "0"),
+            id="wash-only",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_DRYING,
+            DRY_TARGET_CUPBOARD_DRY,
+            0,
+            ("Option", "2"),
+            id="standalone-drying",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_30_MIN,
+            120,
+            ("Option", "8"),
+            id="timed-drying",
+        ),
+        pytest.param(
+            "OTHER",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_IRON_DRY,
+            120,
+            ("Option", "3"),
+            id="other-3d-dual-model",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "DUALTECH",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_IRON_DRY,
+            120,
+            ("Option", "3"),
+            id="other-dualtech-interface",
+        ),
+    ],
+)
+async def test_cbdo485twme_start_drying_parameter(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    model: str,
+    interface: str,
+    program_type: str,
+    target: str,
+    delay: int,
+    dry_param: tuple[str, str],
+) -> None:
+    """Compare the full start request with the command verified on Special 49."""
+    special_49 = {
+        "program": {
+            "position": 1,
+            "name": "DUAL_WM_WD_PROGRAM_NAME_SPECIAL_49",
+            "command_parameters": {
+                "selector_position": "1",
+                "selector_position_dry": "7",
+                "program_type": "W",
+                "default_temperature": "40",
+                "maximum_temperature": "40",
+                "default_spin_speed": "800",
+                "maximum_spin_speed": "1400",
+                "dry": "255",
+            },
+        },
+    }
+    raw_status = json.loads(_IDLE_JSON)
+    del raw_status["statusLavatrice"]["PrCode"]
+    entry = await _init_full_control_custom(
+        hass,
+        aioclient_mock,
+        json.dumps(raw_status),
+        {
+            CONF_KEY_DEVICE_MODEL: model,
+            CONF_KEY_INTERFACE_TYPE: interface,
+            CONF_KEY_IS_WASHER_DRYER: True,
+            CONF_KEY_PROGRAMS: [special_49, _HIGH_DRY_WD],
+        },
+    )
+    registry = er.async_get(hass)
+    for unique_id, option in (
+        (UNIQUE_ID_WASH_PROGRAM_TYPE_SELECT, program_type),
+        (UNIQUE_ID_WASH_DRY_SELECT, target),
+    ):
+        entity_id = registry.async_get_entity_id(
+            "select", DOMAIN, unique_id.format(entry.entry_id)
+        )
+        assert entity_id is not None
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": entity_id, "option": option},
+            blocking=True,
+        )
+    delay_id = registry.async_get_entity_id(
+        "number", DOMAIN, UNIQUE_ID_WASH_DELAY_NUMBER.format(entry.entry_id)
+    )
+    assert delay_id is not None
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": delay_id, "value": delay}, blocking=True
+    )
+    start_id = registry.async_get_entity_id(
+        "button", DOMAIN, UNIQUE_ID_WASH_START_BUTTON.format(entry.entry_id)
+    )
+    assert start_id is not None
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text="")
+    await hass.services.async_call(
+        "button", "press", {"entity_id": start_id}, blocking=True
+    )
+
+    (write,) = [
+        call[1]
+        for call in aioclient_mock.mock_calls
+        if call[1].path == "/http-write.json"
+    ]
+    assert dict(write.query) == {
+        "encrypted": "0",
+        "Write": "1",
+        "Pa": "0",
+        "Sel": "0",
+        "PrNm": "16" if program_type == PROGRAM_TYPE_DRYING else "1",
+        **({"DelMd": "1", "DelVl": "2"} if delay else {"StSt": "1"}),
+        "Stm": "0",
+        dry_param[0]: dry_param[1],
+        "RecipeId": "0",
+        "CheckUpState": "0",
+    }
 
 
 async def test_start_button_sends_command_wd_drying(

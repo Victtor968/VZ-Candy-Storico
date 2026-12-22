@@ -55,6 +55,7 @@ from .const import (
     CONF_KEY_CHECKUP_LAST_DATE,
     CONF_KEY_CHECKUP_PENDING,
     CONF_KEY_CHECKUP_SCHEDULE,
+    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_DOWNLOADABLE_PROGRAMS,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_MAINTENANCE_ENABLED,
@@ -402,6 +403,8 @@ def _build_dualtech_start_params(
     is_washer_dryer: bool,
     is_hoover: bool,
     interface_type: str,
+    *,
+    use_combined_dry_parameter: bool = False,
 ) -> dict[str, str | int]:
     """Build URL parameters for starting a wash cycle on DualTech platforms."""
     params: dict[str, str | int] = {
@@ -463,7 +466,10 @@ def _build_dualtech_start_params(
                     else (2 if program.dry == 255 else 0)
                 )
             )
-        params["Option"] = dry_val
+        dry_parameter = (
+            "Dry" if use_combined_dry_parameter and not program.is_dry else "Option"
+        )
+        params[dry_parameter] = dry_val
 
     params["RecipeId"] = recipe_id
     params["CheckUpState"] = checkup
@@ -836,6 +842,16 @@ class WashStartButton(CandyWashButtonBase):
             brand = self.config_entry.data.get(CONF_KEY_BRAND, "candy")
             is_hoover = str(brand).lower() == "hoover"
             is_wd = is_washer_dryer(self.config_entry, self._programs)
+            device_model = self.config_entry.data.get(CONF_KEY_DEVICE_MODEL, "")
+            # This model accepts the DualTech cupboard (2) and iron (3) codes
+            # in Dry for combined cycles.
+            use_combined_dry_parameter = (
+                interface_type.strip().upper() == "3D_DUAL"
+                and str(device_model).strip().upper() == "CBDO485TWME/1-S"
+                and program_type == PROGRAM_TYPE_WASH_AND_DRY
+                and program.is_wash_and_dry
+                and dry in (2, 3)
+            )
             params = _build_dualtech_start_params(
                 program,
                 temp,
@@ -850,6 +866,7 @@ class WashStartButton(CandyWashButtonBase):
                 is_wd,
                 is_hoover,
                 interface_type,
+                use_combined_dry_parameter=use_combined_dry_parameter,
             )
         else:
             params = _build_bianca_start_params(
