@@ -926,7 +926,7 @@ async def test_initial_no_get_defers_setup_until_telemetry_recovers(
     )
     freezer.tick(delta=timedelta(seconds=6))
     async_fire_time_changed(hass, dt_util.utcnow())
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
     assert er.async_entries_for_config_entry(registry, entry.entry_id)
