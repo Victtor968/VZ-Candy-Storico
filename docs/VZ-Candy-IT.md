@@ -205,6 +205,9 @@ Il lavoro di sviluppo rimane in `develop`; il ramo `main` e i tag stabili si agg
 
 - Progetto derivato: [bigmoby/home-assistant-candy](https://github.com/bigmoby/home-assistant-candy).
 - Fork: [Victtor968/VZ-Candy](https://github.com/Victtor968/VZ-Candy).
+- Autori originali: [Olivér Falvai (@ofalvai)](https://github.com/ofalvai) e [Fabio Mauro (@bigmoby)](https://github.com/bigmoby). Il riconoscimento del loro lavoro non implica che siano manutentori del fork.
+- Manutentore del fork: [Vittorio Zacca (@Victtor968)](https://github.com/Victtor968).
+- Segnalazioni per VZ-Candy: [issue del fork](https://github.com/Victtor968/VZ-Candy/issues).
 - Licenza: [MIT](../LICENSE.md), mantenendo gli avvisi di copyright e i crediti degli autori originali.
 
 ## 8. Prima release candidata (proposta v1.8.1, non pubblicata)
@@ -215,3 +218,17 @@ Il lavoro di sviluppo rimane in `develop`; il ramo `main` e i tag stabili si agg
 - Richieste statistiche esplicite concorrenti sincronizzate; test aggiuntivi per regressioni e recupero.
 
 La versione è una proposta per mantenere l'ordinamento rispetto alla versione 1.8.0 del progetto derivato. Non è stato creato alcun tag e la release resta bloccata fino a suite verde e collaudo reale della build candidata.
+
+
+### Diagnostica del firmware CBDO485TWME/1-S
+
+Il valore grezzo di errore 255 rimane visibile, con interpretazione non verificata:
+non equivale a zero e non sopprime gli errori documentati. La preparazione dei
+contatori può essere esplicitamente rifiutata dal firmware; in quel caso non
+si ripete la richiesta come se fosse un errore di rete. I contatori conservano
+l'ultimo valore confermato oppure risultano sconosciuti. L'attributo
+`statistics_status` distingue il dato storico (`firmware_rejected_cached`) da
+quello mai ottenuto (`firmware_rejected`). La telemetria principale resta
+indipendente e le soglie automatiche di manutenzione non avanzano sulla base
+di una preparazione rifiutata. Una successiva lettura valida ripristina lo stato
+normale.

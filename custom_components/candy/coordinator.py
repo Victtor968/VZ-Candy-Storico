@@ -172,6 +172,7 @@ class CandyWashingStatisticsCoordinator(
         )
         self._request_lock = asyncio.Lock()
         self._refresh_generation = 0
+        self.statistics_prepare_rejected = False
 
     async def async_request_refresh(self) -> None:
         """Wait for a refresh instead of reading stale data after debouncing."""

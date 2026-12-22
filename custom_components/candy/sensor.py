@@ -1189,6 +1189,21 @@ class CandyWashTotalCyclesSensor(CandyBaseSensor, RestoreSensor):
         return self._restored_cycles
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        if (
+            _is_verified_cbdo_washer(self.config_entry)
+            and getattr(self.coordinator, "statistics_prepare_rejected", False) is True
+        ):
+            return {
+                "statistics_status": (
+                    "firmware_rejected_cached"
+                    if self.native_value is not None
+                    else "firmware_rejected"
+                )
+            }
+        return {}
+
+    @property
     def icon(self) -> str:
         return "mdi:counter"
 
@@ -1239,13 +1254,23 @@ class CandyWashTotalDryingCyclesSensor(CandyBaseSensor, RestoreSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        attrs: dict[str, Any] = {}
         if self.coordinator.data is not None:
             stats = cast(WashingMachineStatistics, self.coordinator.data)
-            return {
-                "cotton_cycles": stats.drying_cotton_cycles,
-                "synthetic_cycles": stats.drying_synthetic_cycles,
-            }
-        return {}
+            attrs.update(
+                cotton_cycles=stats.drying_cotton_cycles,
+                synthetic_cycles=stats.drying_synthetic_cycles,
+            )
+        if (
+            _is_verified_cbdo_washer(self.config_entry)
+            and getattr(self.coordinator, "statistics_prepare_rejected", False) is True
+        ):
+            attrs["statistics_status"] = (
+                "firmware_rejected_cached"
+                if self.native_value is not None
+                else "firmware_rejected"
+            )
+        return attrs
 
 
 class CandyWashMaintFullCheckupSensor(CandyBaseSensor, RestoreSensor):

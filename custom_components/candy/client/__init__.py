@@ -56,7 +56,7 @@ class CandyStatisticsNotReady(aiohttp.ClientError):
     """The statistics endpoint replied without providing counters."""
 
 
-class CandyStatisticsPrepareRejected(CandyStatisticsNotReady):
+class CandyStatisticsPrepareRejected(Exception):
     """The statistics preparation request was explicitly rejected."""
 
 

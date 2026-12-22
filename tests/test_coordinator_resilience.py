@@ -710,7 +710,7 @@ async def test_rejected_statistics_prepare_skips_get(
         text=reply,
     )
     with pytest.raises(CandyStatisticsPrepareRejected):
-        await client.fetch_raw_statistics()
+        await client.statistics_with_retry()
     assert aioclient_mock.call_count == 1
 
 
@@ -763,7 +763,78 @@ async def test_rejected_statistics_prepare_keeps_confirmed_telemetry(
     ):
         await statistics.async_refresh()
     assert statistics.data.total_cycles == 51
+    assert statistics.statistics_prepare_rejected
     assert coordinator.last_successful_read == previous_read
     assert coordinator.status_fresh
     assert not coordinator.statistics_pending
     assert data.get(DATA_KEY_WRITE_PENDING, 0) == 0
+
+
+async def test_rejected_statistics_initially_unknown_then_recovers(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A rejected preparation must not fabricate a zero or invalidate status."""
+    with patch.object(
+        CandyClient,
+        "statistics_with_retry",
+        side_effect=CandyStatisticsPrepareRejected(
+            "Appliance rejected prepareStatistics"
+        ),
+    ):
+        entry = await init_integration(
+            hass,
+            aioclient_mock,
+            _STATUS_WASH_IDLE,
+            statistics_response='{"statusCounters":{"Temp0to30":"51"}}',
+            extra_config_data={
+                CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+                CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+            },
+        )
+    data = hass.data[DOMAIN][entry.entry_id]
+    statistics = data[DATA_KEY_STATS_COORDINATOR]
+    coordinator = data[DATA_KEY_COORDINATOR]
+    assert statistics.data is None
+    assert statistics.statistics_prepare_rejected
+    assert coordinator.status_fresh
+    assert not coordinator.statistics_pending
+
+    await statistics.async_refresh()
+    assert statistics.data.total_cycles == 51
+    assert not statistics.statistics_prepare_rejected
+
+
+@pytest.mark.parametrize(
+    ("model", "expect_warning"), [("CBDO485TWME/1-S", False), ("OTHER", True)]
+)
+async def test_code_255_preserved_without_false_warning_for_verified_model(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    model: str,
+    expect_warning: bool,
+) -> None:
+    """Do not hide unknown codes on other models or interpret 255 as zero."""
+    raw = json.loads(_STATUS_WASH_IDLE)
+    raw["statusLavatrice"]["Err"] = "255"
+    with (
+        patch("custom_components.candy.pn_async_create") as notify,
+        patch("custom_components.candy._LOGGER.warning") as warn,
+    ):
+        await init_integration(
+            hass,
+            aioclient_mock,
+            json.dumps(raw),
+            statistics_response='{"statusCounters":{"Temp0to30":"51"}}',
+            extra_config_data={
+                CONF_KEY_DEVICE_MODEL: model,
+                CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+            },
+        )
+    assert (
+        any(
+            call.args == ("Unknown washing machine error code: %s", 255)
+            for call in warn.call_args_list
+        )
+        is expect_warning
+    )
+    assert not notify.called

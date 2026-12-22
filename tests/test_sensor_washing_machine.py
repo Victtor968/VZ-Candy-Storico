@@ -1841,3 +1841,35 @@ def test_candy_wash_total_drying_cycles_sensor_properties() -> None:
     coordinator.data = None
     assert sensor.native_value is None
     assert sensor.extra_state_attributes == {}
+
+
+def test_drying_statistics_rejection_preserves_breakdown() -> None:
+    """Expose the rejection while preserving confirmed drying counters."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="test_cbdo",
+        data={
+            CONF_KEY_IS_WASHER_DRYER: True,
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+        },
+    )
+    coordinator = MagicMock(statistics_prepare_rejected=True)
+    coordinator.data = WashingMachineStatistics(
+        total_cycles=100,
+        total_drying_cycles=17,
+        drying_cotton_cycles=2,
+        drying_synthetic_cycles=15,
+    )
+    sensor = CandyWashTotalDryingCyclesSensor(coordinator, entry)
+    assert sensor.native_value == 17
+    assert sensor.extra_state_attributes == {
+        "cotton_cycles": 2,
+        "synthetic_cycles": 15,
+        "statistics_status": "firmware_rejected_cached",
+    }
+    coordinator.data = None
+    assert sensor.native_value is None
+    assert sensor.extra_state_attributes == {"statistics_status": "firmware_rejected"}
+    coordinator.statistics_prepare_rejected = False
+    assert sensor.extra_state_attributes == {}

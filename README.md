@@ -1,11 +1,20 @@
-# Candy Home Assistant Component
+# VZ-Candy — Candy Simply-Fi community fork
 
-> 🇮🇹 **VZ-Candy — fork in sviluppo:** [Guida italiana, installazione, diagnostica e piano di collaudo](docs/VZ-Candy-IT.md). Nessuna release stabile del fork è ancora disponibile. Le istruzioni HACS riportate sotto si riferiscono al progetto originale.
+**Independent community fork of Candy Simply-Fi for Home Assistant.** This project is based on [bigmoby/home-assistant-candy](https://github.com/bigmoby/home-assistant-candy).
 
-[![Run tests](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml/badge.svg)](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml)
+- **Original authors:** [Olivér Falvai (@ofalvai)](https://github.com/ofalvai) and [Fabio Mauro (@bigmoby)](https://github.com/bigmoby). Their original work, copyright notices and [MIT license](LICENSE.md) are retained.
+- **Fork maintainer:** [Vittorio Zacca (@Victtor968)](https://github.com/Victtor968).
+- **Fork support:** [VZ-Candy issues](https://github.com/Victtor968/VZ-Candy/issues). For the original integration, use the [upstream repository](https://github.com/bigmoby/home-assistant-candy).
+
+> **🇮🇹 VZ-Candy — fork indipendente:** mantenuto da Vittorio Zacca, a partire dal lavoro originale di Olivér Falvai e Fabio Mauro. [Guida italiana, installazione, diagnostica e collaudo](docs/VZ-Candy-IT.md).
+>
+> **Development and testing only.** No stable fork release has been published. The features and compatibility tables below are inherited from upstream; they do not imply that every model has been retested on VZ-Candy. The fork uses the existing integration domain `candy`; do not install both implementations on the same instance.
+
+[![Fork CI (develop)](https://github.com/Victtor968/VZ-Candy/actions/workflows/lint.yml/badge.svg?branch=develop)](https://github.com/Victtor968/VZ-Candy/actions/workflows/lint.yml?query=branch%3Adevelop)
+[![Upstream CI](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml/badge.svg)](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml)
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 
-[![Donate](https://img.shields.io/badge/donate-BuyMeCoffee-yellow.svg)](https://www.buymeacoffee.com/bigmoby)
+[![Support original author Fabio Mauro](https://img.shields.io/badge/donate-BuyMeCoffee-yellow.svg)](https://www.buymeacoffee.com/bigmoby)
 
 A highly optimized custom component for [Home Assistant](https://homeassistant.io) that effortlessly integrates Candy, Haier and Hoover home appliances that use the Simply-Fi protocol (Candy Simply-Fi, Hoover Wizard).
 
@@ -64,7 +73,7 @@ Full Control mode turns the integration into an interactive remote panel for **w
 
 The remote control functionality has been implemented across multiple appliance families. See the compatibility tables below for supported hardware, interface types, and testing status.
 
-Untested or unlisted appliances families may not behave correctly. If such cases, please open an [Issue](https://github.com/bigmoby/home-assistant-candy/issues) and attach the output of the `simplyfi.py`  tool. Feedback is very welcome.
+Untested or unlisted appliances families may not behave correctly. If such cases, please open an [fork issue](https://github.com/Victtor968/VZ-Candy/issues) and attach the output of the `simplyfi.py`  tool. Feedback is very welcome.
 
 #### Washing Machines & Washer-Dryers
 
@@ -96,6 +105,8 @@ Untested or unlisted appliances families may not behave correctly. If such cases
 ## 🛠️ Installation
 
 ### Method 1: HACS (Recommended)
+
+> The following steps describe the upstream integration. For VZ-Candy development builds, use the [fork guide](docs/VZ-Candy-IT.md). Do not install or update from the upstream listing over VZ-Candy.
 1. Install [HACS](https://hacs.xyz/). Not required since Home Assistant 2026.11, renamed to **Marketplace**.
 2. Go to the HACS/Marketplace page, search for `Candy Simply-Fi` and download it.
 3. Restart Home Assistant.
@@ -168,7 +179,7 @@ Use that IP when configuring the integration in Home Assistant.
 
 ## 🙋 My device isn't supported. Can you help?
 
-Absolutely! If you have an appliance that is not supported yet (e.g. Refrigerator, Hood, Cooktop, or a new Dishwasher/Oven variant), or you notice odd readings, please open a new [Issue](https://github.com/bigmoby/home-assistant-candy/issues) with the following information:
+Absolutely! If you have an appliance that is not supported yet (e.g. Refrigerator, Hood, Cooktop, or a new Dishwasher/Oven variant), or you notice odd readings, please open a new [fork issue](https://github.com/Victtor968/VZ-Candy/issues) with the following information:
 
 1. Run the diagnostic tool (sanitized by default; use `--raw` if unredacted output is needed):
    ```bash
@@ -208,9 +219,9 @@ make pre-commit-install
 
 ---
 
-## Sponsor
+## Support the original project
 
-Please, if You want support this kind of projects:
+The following donation link belongs to Fabio Mauro (@bigmoby), an original author. It does not fund VZ-Candy.
 
 <a href="https://www.buymeacoffee.com/bigmoby" target="_blank"><img src="https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png" alt="Buy Me A Coffee" style="height: 41px !important;width: 174px !important;box-shadow: 0px 3px 2px 0px rgba(190, 190, 190, 0.5) !important;-webkit-box-shadow: 0px 3px 2px 0px rgba(190, 190, 190, 0.5) !important;" ></a>
 

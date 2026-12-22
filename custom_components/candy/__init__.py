@@ -629,18 +629,17 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                                 f"Appliance returned total_cycles={stats.total_cycles}, but stored baselines indicate at least {max_baseline}; "
                                 "ignoring transient reading."
                             )
+                    stats_coordinator.statistics_prepare_rejected = False
                     last_known_statistics = stats
                     return stats
-            except CandyStatisticsPrepareRejected as err:
-                # The appliance answered the preparation request; this does not
-                # invalidate a still-fresh, independently confirmed status read.
-                # Never advance the telemetry timestamp or fabricate counters.
-                if last_known_statistics is not None:
-                    _LOGGER.warning(
-                        "Statistics preparation rejected; returning last known value."
+            except CandyStatisticsPrepareRejected:
+                # A firmware response is not a transport failure or a new counter.
+                if not stats_coordinator.statistics_prepare_rejected:
+                    _LOGGER.info(
+                        "Appliance rejected statistics preparation; preserving any confirmed counters"
                     )
-                    return last_known_statistics
-                raise UpdateFailed(str(err)) from err
+                stats_coordinator.statistics_prepare_rejected = True
+                return last_known_statistics
             except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as err:
                 coordinator.status_confirmed = False
                 if last_known_statistics is not None:
@@ -1251,6 +1250,11 @@ def _register_full_checkup_listener(
                     if reset_task is not None:
                         await reset_task
                     await stats_coordinator.async_request_refresh()
+                    if (
+                        getattr(stats_coordinator, "statistics_prepare_rejected", False)
+                        is True
+                    ):
+                        return  # Do not advance maintenance baselines from rejected statistics.
                     total: int | None = None
                     if (
                         stats_coordinator.data is not None
@@ -1357,6 +1361,13 @@ def _register_limescale_listener(
 
                     async def _update_baseline() -> None:
                         await stats_coordinator.async_request_refresh()
+                        if (
+                            getattr(
+                                stats_coordinator, "statistics_prepare_rejected", False
+                            )
+                            is True
+                        ):
+                            return  # Do not advance maintenance baselines from rejected statistics.
                         total: int | None = None
                         if (
                             stats_coordinator.data is not None
@@ -1473,6 +1484,20 @@ def _register_appliance_error_listener(
         unknown_err_msg = "Unknown washing machine error code: %s"
     lang = config_entry.data.get(CONF_KEY_PROGRAM_LANGUAGE, hass.config.language)
 
+    verified_cbdo = (
+        appliance_type == "washer"
+        and str(config_entry.data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper()
+        == "3D_DUAL"
+        and str(config_entry.data.get(CONF_KEY_DEVICE_MODEL) or "").strip().upper()
+        == "CBDO485TWME/1-S"
+    )
+
+    def _log_unknown_error(code: int) -> None:
+        if verified_cbdo and code == 255:
+            _LOGGER.info("CBDO485TWME/1-S firmware error code 255: meaning unverified")
+        else:
+            _LOGGER.warning(unknown_err_msg, code)
+
     initial_error = _extract_error_code(coordinator.data)
     prev_error: list[int | None] = [initial_error]
 
@@ -1484,13 +1509,15 @@ def _register_appliance_error_listener(
             title, message = notif_strings
             pn_async_create(hass, message, title=title, notification_id=notif_id)
         else:
-            _LOGGER.warning(unknown_err_msg, initial_error)
+            _log_unknown_error(initial_error)
 
     def _on_status_update() -> None:
         status = coordinator.data
         if status is None:
             return
         curr_error = _extract_error_code(status)
+        if verified_cbdo and curr_error is None:
+            return
         prior_error = prev_error[0]
         prev_error[0] = curr_error
 
@@ -1505,7 +1532,7 @@ def _register_appliance_error_listener(
                 title, message = notif_strings
                 pn_async_create(hass, message, title=title, notification_id=notif_id)
             else:
-                _LOGGER.warning(unknown_err_msg, curr_error)
+                _log_unknown_error(curr_error)
         elif prior_error is not None and prior_error > 0:
             pn_async_dismiss(hass, notif_id)
 
