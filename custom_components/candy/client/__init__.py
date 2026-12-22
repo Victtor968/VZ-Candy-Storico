@@ -47,6 +47,10 @@ from .model import (
 _LOGGER = logging.getLogger(__name__)
 
 
+class CandyCommandRejected(aiohttp.ClientError):
+    """The appliance explicitly rejected a write command."""
+
+
 class CandyStatusNotReady(aiohttp.ClientError):
     """The appliance replied but did not yet provide telemetry."""
 
@@ -422,11 +426,26 @@ class CandyClient:
                 timeout=DEFAULT_CLIENT_TIMEOUT,
             ) as resp,
         ):
-            resp_bytes = await resp.read()
+            text = (await resp.read()).decode("utf-8", errors="replace")
             if resp.status != 200:
-                text = resp_bytes.decode("utf-8", errors="replace")
                 raise ValueError(
                     f"Write command failed (HTTP {resp.status}): {text[:200]}"
+                )
+
+            response = text.strip().strip("\x00").strip()
+            if not response:
+                return
+            try:
+                reply = self._decode_response_payload(response)
+            except ValueError:
+                # Legacy firmware can return a plain-text acknowledgement.
+                pass
+            else:
+                if isinstance(reply, dict):
+                    response = reply.get("response")
+            if response in ("ERROR", "NO GET"):
+                raise CandyCommandRejected(
+                    f"Appliance rejected the write command: {response}"
                 )
 
     async def set_autodose(self, detergent_on: bool, softener_on: bool) -> None:

@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 
 from .client import (
     CandyClient,
+    CandyCommandRejected,
     DishwasherProgram,
     DownloadableProgram,
     TumbleDryerProgram,
@@ -526,6 +527,9 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
         try:
             await self._client.send_command(query_string)
             await asyncio.sleep(settling_delay)
+        except CandyCommandRejected as err:
+            await asyncio.sleep(settling_delay)
+            raise HomeAssistantError(str(err)) from err
         except aiohttp.ClientConnectorError as err:
             await asyncio.sleep(settling_delay)
             raise HomeAssistantError(

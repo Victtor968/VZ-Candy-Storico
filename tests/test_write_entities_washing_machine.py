@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -44,6 +44,7 @@ from custom_components.candy.const import (
     CONF_KEY_PROGRAM_LANGUAGE,
     CONF_KEY_PROGRAMS,
     DATA_KEY_COORDINATOR,
+    DATA_KEY_WRITE_PENDING,
     DRY_TARGET_CUPBOARD_DRY,
     DRY_TARGET_EXTRA_DRY,
     DRY_TARGET_IRON_DRY,
@@ -4251,6 +4252,43 @@ async def test_start_button_sends_command_wd_wash_and_dry(
     mock_send_cupboard.assert_called_once()
     qs_cupboard: str = mock_send_cupboard.call_args[0][0]
     assert "Dry=3" in qs_cupboard
+
+
+async def test_start_button_reports_firmware_rejection(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Surface a rejected start, refresh telemetry and clear the pending flag."""
+    entry = await _init_full_control_dualtech(
+        hass, aioclient_mock, "3D_DUAL", "candy", True, _PROGRAMS, _IDLE_JSON
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-write.json", status=200, json={"response": "NO GET"}
+    )
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data[DATA_KEY_COORDINATOR]
+    start_id = er.async_get(hass).async_get_entity_id(
+        "button", DOMAIN, UNIQUE_ID_WASH_START_BUTTON.format(entry.entry_id)
+    )
+    assert start_id is not None
+
+    with (
+        patch.object(
+            coordinator,
+            "async_request_refresh",
+            wraps=coordinator.async_request_refresh,
+        ) as refresh,
+        pytest.raises(HomeAssistantError, match="rejected the write command: NO GET"),
+    ):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": start_id}, blocking=True
+        )
+
+    refresh.assert_awaited_once()
+    assert entry_data[DATA_KEY_WRITE_PENDING] == 0
+    writes = [
+        call for call in aioclient_mock.mock_calls if call[1].path == "/http-write.json"
+    ]
+    assert len(writes) == 1
 
 
 async def test_start_button_sends_command_wd_drying(

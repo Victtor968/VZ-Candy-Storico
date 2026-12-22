@@ -237,6 +237,47 @@ async def test_send_command_error_response(hass, aioclient_mock):
         await client.send_command("Write=1")
 
 
+@pytest.mark.parametrize("response", ["ERROR", "NO GET"])
+@pytest.mark.parametrize("encoding", ["json", "text", "encrypted"])
+async def test_send_command_rejects_firmware_error(
+    hass, aioclient_mock, response, encoding
+):
+    """Report a firmware rejection even when the HTTP response is successful."""
+    body = f'{{"response":"{response}"}}'
+    if encoding == "text":
+        body = f" {response}\x00"
+    elif encoding == "encrypted":
+        body = _xor_encrypt(body, TEST_ENCRYPTION_KEY)
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text=body)
+    client = CandyClient(
+        async_get_clientsession(hass),
+        device_ip=TEST_IP,
+        encryption_key=TEST_ENCRYPTION_KEY,
+        use_encryption=encoding == "encrypted",
+        interface_type="3D_DUAL",
+    )
+    with pytest.raises(
+        aiohttp.ClientError, match=f"rejected the write command: {response}"
+    ):
+        await client.send_command("Write=1&StSt=1")
+    assert aioclient_mock.call_count == 1
+
+
+@pytest.mark.parametrize("body", ["", '{"response":"OK"}', "OK", "legacy reply"])
+async def test_send_command_preserves_success_responses(hass, aioclient_mock, body):
+    """Allow the empty and unstructured replies used by older firmware."""
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text=body)
+    client = CandyClient(
+        async_get_clientsession(hass),
+        device_ip=TEST_IP,
+        encryption_key=TEST_ENCRYPTION_KEY_EMPTY,
+        use_encryption=False,
+        interface_type="3D_DUAL",
+    )
+    await client.send_command("Write=1&StSt=1")
+    assert aioclient_mock.call_count == 1
+
+
 async def test_fetch_statistics_encrypted_empty_key(hass, aioclient_mock):
     """fetch_statistics handles encrypted=1 response with empty key (hex-only)."""
     stats_hex = b'{"statusCounters": {"Temp0to30": "318", "Temp40": "70", "Temp60to90": "0"}}'.hex()
