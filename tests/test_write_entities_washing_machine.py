@@ -6,6 +6,7 @@ import asyncio
 import copy
 import datetime as dt
 import json
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
@@ -43,6 +44,7 @@ from custom_components.candy.const import (
     CONF_KEY_MODE,
     CONF_KEY_PROGRAM_LANGUAGE,
     CONF_KEY_PROGRAMS,
+    DATA_KEY_CLIENT,
     DATA_KEY_COORDINATOR,
     DATA_KEY_WRITE_PENDING,
     DRY_TARGET_CUPBOARD_DRY,
@@ -4289,6 +4291,57 @@ async def test_start_button_reports_firmware_rejection(
         call for call in aioclient_mock.mock_calls if call[1].path == "/http-write.json"
     ]
     assert len(writes) == 1
+
+
+async def test_start_button_records_washer_start_diagnostics(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Observe the normal post-start refresh without an extra diagnostic read."""
+    entry = await _init_full_control_dualtech(
+        hass, aioclient_mock, "3D_DUAL", "candy", True, _WD_PROGRAMS, _IDLE_JSON
+    )
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text="")
+    registry = er.async_get(hass)
+    type_id = registry.async_get_entity_id(
+        "select", DOMAIN, UNIQUE_ID_WASH_PROGRAM_TYPE_SELECT.format(entry.entry_id)
+    )
+    dry_id = registry.async_get_entity_id(
+        "select", DOMAIN, UNIQUE_ID_WASH_DRY_SELECT.format(entry.entry_id)
+    )
+    start_id = registry.async_get_entity_id(
+        "button", DOMAIN, UNIQUE_ID_WASH_START_BUTTON.format(entry.entry_id)
+    )
+    for entity_id, option in (
+        (type_id, PROGRAM_TYPE_WASH_AND_DRY),
+        (dry_id, DRY_TARGET_CUPBOARD_DRY),
+    ):
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": entity_id, "option": option},
+            blocking=True,
+        )
+
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    running = json.loads(_RUNNING_JSON)
+    running["statusLavatrice"]["DryT"] = "0"
+    client = hass.data[DOMAIN][entry.entry_id][DATA_KEY_CLIENT]
+    with patch.object(
+        client, "_fetch_and_decode_endpoint", return_value=running
+    ) as fetch:
+        await hass.services.async_call(
+            "button", "press", {"entity_id": start_id}, blocking=True
+        )
+    fetch.assert_awaited_once()
+    write, telemetry = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    assert "Option=2 Dry=- outcome=http_200_without_rejection" in write
+    assert telemetry == f"Washer start {write.split()[2]} first_DryT=0"
+    assert hass.data[DOMAIN][entry.entry_id][DATA_KEY_WRITE_PENDING] == 0
 
 
 async def test_start_button_sends_command_wd_drying(

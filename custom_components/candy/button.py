@@ -514,7 +514,9 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
             and remote_control_enabled(self.coordinator.data)
         )
 
-    async def _send_command_and_refresh(self, query_string: str) -> None:
+    async def _send_command_and_refresh(
+        self, query_string: str, *, start: bool = False
+    ) -> None:
         if not self.available:
             raise HomeAssistantError(
                 "Washer command is unavailable: refresh appliance status and try again"
@@ -525,7 +527,10 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
         interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
         settling_delay = command_settling_delay(interface_type)
         try:
-            await self._client.send_command(query_string)
+            if start:
+                await self._client.send_washer_start(query_string)
+            else:
+                await self._client.send_command(query_string)
             await asyncio.sleep(settling_delay)
         except CandyCommandRejected as err:
             await asyncio.sleep(settling_delay)
@@ -732,7 +737,9 @@ class WashStartButton(CandyWashButtonBase):
                     delay,
                     extra_dose,
                 )
-            await self._send_command_and_refresh(urlencode(params, quote_via=quote))
+            await self._send_command_and_refresh(
+                urlencode(params, quote_via=quote), start=True
+            )
             if checkup == 1:
                 self._record_checkup_pending()
             return
@@ -860,7 +867,9 @@ class WashStartButton(CandyWashButtonBase):
                 delay,
                 extra_dose,
             )
-        await self._send_command_and_refresh(urlencode(params, quote_via=quote))
+        await self._send_command_and_refresh(
+            urlencode(params, quote_via=quote), start=True
+        )
         if checkup == 1:
             self._record_checkup_pending()
 

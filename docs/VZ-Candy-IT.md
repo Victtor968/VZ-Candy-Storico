@@ -90,6 +90,21 @@ I sensori di potenza e gli identificativi delle entità sono specifici dell'inst
 - Non pubblicare IP o MAC privati, seriali, credenziali, chiavi di cifratura, token, configurazioni complete o log non verificati. Non esporre l'API locale dell'elettrodomestico a Internet.
 - Segnalare problemi specifici del fork su [GitHub](https://github.com/Victtor968/VZ-Candy/issues), se la funzione Issues è abilitata. Allegare solo dati necessari e anonimizzati.
 
+
+Per diagnosticare un singolo avvio della lavatrice, impostare a `debug` il solo logger
+`custom_components.candy.washer_start`. Due righe con lo stesso `id` associano
+il programma, il valore di asciugatura inviato (`Option` su DualTech, `Dry`
+sulle altre interfacce che lo usano) e l'esito della scrittura al primo `DryT`
+presente nelle successive risposte di stato. `http_200_without_rejection` indica
+che la richiesta HTTP è riuscita e che il client non ha riconosciuto un rifiuto
+esplicito. `first_DryT=0` indica che la Candy ha riportato un valore zero.
+
+L'osservazione usa le letture di stato già previste e si ferma dopo il primo
+`DryT` o dopo 120 secondi. Se non arriva alcun `DryT`, il successivo stato
+dopo la scadenza o un nuovo avvio chiude la traccia con `not_observed`. Il
+logger dedicato omette indirizzi, comandi completi, credenziali e corpo delle
+risposte.
+
 ## 6. Collaudo prima della prima release
 
 | Prova | Esito |
