@@ -10,13 +10,11 @@ setup: ## Setup development environment
 	@echo "🚀 Setting up development environment..."
 	@./scripts/setup
 
-test: ## Run all tests
+test: ## Run all tests with the configured coverage gate
 	@echo "🧪 Running all tests..."
 	@bash -c "source venv/bin/activate && python3 -m pytest tests/ -v"
 
-test-coverage: ## Run tests with coverage
-	@echo "🧪 Running tests with coverage..."
-	@bash -c "source venv/bin/activate && python3 -m pytest tests/ -v --cov=custom_components.candy --cov-report=term-missing"
+test-coverage: test ## Run all tests with the configured coverage gate
 
 
 lint: lint-ruff lint-ty ## Run all linting checks
