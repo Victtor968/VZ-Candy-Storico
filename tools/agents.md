@@ -19,23 +19,7 @@ Because the onboard microcontrollers (Microchip PIC32 / Espressif ESP32/8266) fe
 
 ---
 
-## 2. Cryptographic Engine (Sliding-Window XOR Attack)
-
-Candy appliances use a repeating 16-character ASCII key XOR cipher:
-$$\text{ciphertext}[i] = \text{plaintext}[i] \oplus \text{key}[i \pmod{16}]$$
-
-### Known-Plaintext Attack Workflow
-1. **Sliding Window Search**: Iterates through the ciphertext byte-by-byte testing known plaintext signatures.
-2. **Partial Key Derivation**: Extracts `partial_key[j] = ciphertext[pp + j] ^ search_bytes[j]`. Rejects immediately if any derived byte is outside printable ASCII (`0x20..0x7E`).
-3. **16-Byte Fragment Recovery**:
-   * If `len(search_bytes) >= 16`, takes the first 16 bytes.
-   * If `len(search_bytes) == 15`, brute-forces the single missing byte across 95 printable ASCII values ($95 \times 16$ permutations, sub-millisecond).
-4. **Permutation & Rotation**: Tests all 16 rotational alignments ($0 \le kp < 16$) to match byte offset 0 of the frame.
-5. **JSON Validation Gate**: Decrypts the candidate buffer and validates using `json.loads()`. Candidate keys that decrypt into printable ASCII but fail JSON parsing are rejected as false positives.
-
----
-
-## 3. Appliance Family Telemetry Schemas
+## 2. Appliance Family Telemetry Schemas
 
 `simplyfi.py` v2.1.0 automatically detects the root JSON envelope and decodes domain-specific registers across **all 9 appliance families**:
 
@@ -53,48 +37,26 @@ $$\text{ciphertext}[i] = \text{plaintext}[i] \oplus \text{key}[i \pmod{16}]$$
 
 ---
 
-## 4. Endpoints & Command Handshakes
+## 3. Endpoints & Command Handshakes
 
-### 4.1 Telemetry Read
+### 3.1 Telemetry Read
 * **Endpoint**: `GET /http-read.json?encrypted=1` (or `encrypted=0`)
 * **Response**: Root JSON object wrapping the appliance telemetry.
 
-### 4.2 Statistics Handshake
+### 3.2 Statistics Handshake
 For washing machines and tumble dryers, flash counters require a two-step sequence:
 1. `GET /http-prepareStatistics.json?encrypted={0|1}`: Signals the MCU to dump internal cycle counters into memory buffer.
 2. `GET /http-getStatistics.json?encrypted={0|1}`: Returns `{"statusCounters": {"Program1": "10", ...}}`.
 
-### 4.3 Command Execution (Write)
+### 3.3 Command Execution (Write)
 * **Endpoint**: `GET /http-write.json?encrypted=1&data=<HEX_ENCRYPTED_QUERY>`
 * **Pre-conditions**: Appliance must report remote control enabled (`WiFiStatus=1`, `StatoWiFi=1`, `RemCode=1`, or `r1=1`).
 
 ---
 
-## 5. CLI Usage & Command Reference
+## 4. Sharing diagnostic information
 
-```bash
-# 1. Recover 16-character XOR key automatically
-python tools/simplyfi.py 192.168.1.50 getkey
-
-# 2. Inspect real-time telemetry (human-readable decoded terminal table)
-python tools/simplyfi.py 192.168.1.50 inspect
-
-# 3. Audit remote control prerequisites & physical dial knob status
-python tools/simplyfi.py 192.168.1.50 remote
-
-# 4. Fetch cycle statistics via two-step handshake
-python tools/simplyfi.py 192.168.1.50 stats
-
-# 5. Fetch network module configuration & firmware details
-python tools/simplyfi.py 192.168.1.50 config
-
-# 6. Run full diagnostic scan and generate sanitized GitHub issue report (use --raw for unredacted)
-python tools/simplyfi.py 192.168.1.50 diagnose
-
-# 7. Send write command
-python tools/simplyfi.py 192.168.1.50 write 1234567890abcdef "Write=1&StSt=1&PrNm=11&..."
-
-# Legacy syntax compatibility:
-python tools/simplyfi.py 192.168.1.50 read
-python tools/simplyfi.py 192.168.1.50 1234567890abcdef read
-```
+Use the [VZ-Candy support instructions](../README.md#diagnostics-and-support)
+when opening a public issue. Review any export before sharing it and remove
+network addresses, serial numbers, credentials and tokens. Capture routine
+diagnostics while the appliance is idle.

@@ -20,17 +20,17 @@ jobs:
         include:
           - home_assistant: "2025.10.4"
             service: test-2025-10-4
-            python: "3.13"
+            python: "3.13.11"
           - home_assistant: "2026.12.3"
             service: test
-            python: "3.14"
+            python: "3.14.10"
     env:
       TEST_SERVICE: ${{ matrix.service }}
       EXPECTED_HOME_ASSISTANT: ${{ matrix.home_assistant }}
       EXPECTED_PYTHON: ${{ matrix.python }}
     steps:
       - name: Checkout the workflow commit
-        uses: actions/checkout@v5.0.0
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -43,17 +43,16 @@ jobs:
             -e EXPECTED_HOME_ASSISTANT -e EXPECTED_PYTHON "$TEST_SERVICE" python - <<'PY'
           import os
           import platform
-          import sys
           from importlib.metadata import version
 
           expected = os.environ["EXPECTED_HOME_ASSISTANT"]
           actual = version("homeassistant")
           if actual != expected:
               raise SystemExit(f"Expected Home Assistant {expected}, found {actual}")
-          python = f"{sys.version_info.major}.{sys.version_info.minor}"
+          python = platform.python_version()
           if python != os.environ["EXPECTED_PYTHON"]:
               raise SystemExit(f"Expected Python {os.environ['EXPECTED_PYTHON']}, found {python}")
-          print(f"Python {platform.python_version()}, Home Assistant {actual}")
+          print(f"Python {python}, Home Assistant {actual}")
           PY
 
       - name: Run Ruff Check
@@ -68,7 +67,7 @@ jobs:
         if: ${{ always() && steps.prepare.outcome == 'success' }}
         run: |
           docker compose run --rm --no-deps -T "$TEST_SERVICE" \
-            ty check --python /usr/local --python-version "$EXPECTED_PYTHON"
+            ty check --python /usr/local --python-version "${EXPECTED_PYTHON%.*}"
 
       - name: Run pytest
         if: ${{ always() && steps.prepare.outcome == 'success' }}

@@ -9,38 +9,26 @@ Thanks for helping with this integration! Every bug report, test on a new applia
 
 ## Development setup
 
-```bash
-make setup               # create the venv and install all dependencies
-make pre-commit-install  # run the checks automatically on every commit
-```
+The [CI and release guide](docs/ci.md) lists the versions, checks, coverage
+gate and release conditions. For the Docker-based checks, run `make ci`.
 
-Before opening a pull request, please run:
-
-```bash
-make lint   # ruff + ty type checking
-make test   # all tests
-```
-
-All checks must pass. If you add a feature or fix a bug, please add or update the tests.
-
-To run the Home Assistant versions checked by CI, use the isolated Docker
-services. `test-2025-10-4` uses Python 3.13.11 and `test` uses Home Assistant
-2026.12.3 with Python 3.14.10.
+For a local virtual environment, use Python 3.13 or 3.14. `make setup`
+installs development and test dependencies and enables pre-commit hooks.
 
 ```bash
-docker compose build test-2025-10-4 test
-docker compose run --rm --no-deps -T test-2025-10-4
-docker compose run --rm --no-deps -T test
+make setup
+make check
 ```
 
-Each service enforces **99.50% line coverage** for `custom_components.candy`.
-The release workflow requires both suites to pass at that threshold on the
-tag's commit before packaging it.
+If `python3` points at a different version, select the interpreter explicitly
+when you create the environment, for example `VZ_CANDY_PYTHON=python3.14 make setup`.
+`make check` runs linting, formatting checks, type checking and tests in that
+environment. The Docker command also verifies both coverage gates and Hassfest.
 
-The Hassfest and HACS jobs use the official Docker images pinned by digest in
-`compose.yaml`. Run Hassfest locally with
-`docker compose run --rm --no-deps -T hassfest`. The online HACS job uses GitHub
-repository metadata and a read-only workflow token.
+`make develop` starts a local Home Assistant instance on
+`127.0.0.1:8123` using this checkout's `config/` folder. Use a separate
+development instance and test data. `make clean` also removes the local `venv/`;
+run `make setup` again after cleaning.
 
 ## Pull requests
 

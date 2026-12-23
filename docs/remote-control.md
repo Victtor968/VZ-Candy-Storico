@@ -37,7 +37,7 @@ To control your appliance from Home Assistant, remote operation must be activate
 
 Once activated:
 - The **Remote Control** status turns **On** in Home Assistant.
-- Control buttons, program selectors, and settings on your dashboard become active and ready for use.
+- Home Assistant enables supported controls when the required appliance state and telemetry are available.
 - Select your desired program and options (temperature, spin speed, dry level), then tap **Start**!
 
 ---
@@ -46,28 +46,28 @@ Once activated:
 
 ### Safety & Physical Dial Priority
 
-Candy and Hoover appliances prioritize hands-on safety: **the physical dial always takes priority over Home Assistant**.
+The appliance's physical controls and firmware determine whether it accepts a remote command.
 
 - If anyone turns the dial away from the Wi-Fi position to a physical program, the appliance immediately switches to local manual control.
-- In manual mode, Home Assistant continues displaying live sensor data (current status, cycle progress, remaining time), but control commands are safely locked out.
-- When the appliance is turned off or remote control is not engaged, control entities appear as `unavailable` to prevent sending commands that the machine cannot accept.
+- In manual mode, Home Assistant can still display telemetry if the appliance responds. Controls that send cycle commands require remote control to be available.
+- Dashboard fields used only to prepare a program may remain editable independently of the controls that send it.
 
 ---
 
 ## Common Cycle Controls
 
-All appliances that support remote control share a consistent set of core controls:
+The following controls are available on supported models, depending on appliance state and telemetry.
 
 | Control | Action | Description |
 |---|---|---|
 | **Start** | Run cycle | Starts the cycle with your currently selected program and options. |
 | **Pause** | Pause cycle | Pauses an active cycle without losing remaining time or resetting settings. |
 | **Resume** | Continue cycle | Resumes a paused cycle from where it left off. |
-| **Stop** | Cancel cycle | Safely stops the active cycle and unlocks the door (running a drain sequence if needed). |
+| **Stop** | Cancel cycle | Requests cancellation. The appliance controls draining and the door lock. Check the physical display before opening the door. |
 | **Delay Start** | Schedule start | Sets a delay timer before the cycle begins (ideal for running during off-peak energy hours). |
 
 > [!TIP]
-> **Pause & Resume Support:** Most modern appliances support remote Pause and Resume. If your specific machine model does not support remote pausing at the hardware level (such as Candy Bianca or older dial-only models), Home Assistant automatically hides the Pause and Resume buttons.
+> **Pause & Resume Support:** The integration exposes these buttons for interfaces it supports. Candy Bianca and DualTech washing interfaces lack these remote controls.
 
 ---
 
@@ -88,7 +88,7 @@ Washer-dryers combine standard washing controls with dedicated drying management
 - **Program Type:** Easily switch between **Washing Only**, **Wash & Dry** (continuous cycle), or **Drying Only**.
 - **Dry Settings:** Choose an automatic target dry level (*Iron dry*, *Cupboard dry*, *Extra dry*) or select a timed drying duration.
 - **Built-in Safeguards:**
-  - Selecting a delicate cycle that cannot be safely tumble-dried automatically switches drying off.
+  - Available drying settings depend on the selected program and its catalog profile. Check the care label before selecting a drying program.
   - Starting a dry-only program automatically clears wash temperature and spin settings to ensure smooth operation.
   - Dry settings are locked while a cycle is running to prevent accidental mid-cycle changes.
 
@@ -97,7 +97,7 @@ Washer-dryers combine standard washing controls with dedicated drying management
 - **Drying Programs:** Select from your dryer's full range of localized cycles.
 - **Target Dry Level vs. Timed Drying:** Choose between sensor-based dryness targets (*Iron Dry*, *Hang Dry*, *Store Dry*, *Bone Dry*) or set a fixed timed drying duration (e.g., 30, 45, 60, 90, or 120 minutes).
 - **Rapid Dry Option:** On programs that support rapid cycles (e.g. Whites, Mix & Dry, Synthetics), quickly select a rapid dry duration (30, 45, or 59 minutes).
-- **Delay Start & Countdown Tracking:** Schedule delays in 1-hour increments (up to 24 hours) and monitor the active countdown in real time via the dedicated **Dryer delay start** sensor.
+- **Delay Start & Countdown Tracking:** Schedule a supported delay and read the value reported by the firmware in the **Dryer delay start** sensor.
 - **Anti-Crease Tumbling:** After drying completes, the dryer gently tumbles intermittently to prevent creases until unloaded. You can stop this at any time by pressing **Cancel Anti-Crease**.
 - **Door Safety:** Cycles cannot be started while the door is open.
 
@@ -105,7 +105,7 @@ Washer-dryers combine standard washing controls with dedicated drying management
 
 - **Wash Programs:** Select from your machine's full range of localized cycles (e.g. *Eco 45°C*, *Intensive 75°C*, *Universal 60°C*, *Auto Daily*, *Zoom 39'*, *Rapid 24'*, *Prewash*).
 - **Wash Options:** Toggle tailored wash stages including **Eco**, **Half Load**, **Extra Dry**, and **3-in-1** tablet detergent mode.
-- **Motorized Door Opening:** On supported models equipped with motorized latches, enable automatic door opening during drying or tap **Open Door** to release the door immediately from Home Assistant.
+- **Motorized Door Opening:** On supported models, enable automatic door opening during drying. **Open Door** requests physical opening when the dishwasher is idle or finished and the firmware allows it.
 - **Hardware User Settings:** Modern dishwashers persist customizable hardware settings that can be configured directly from Home Assistant without the vendor app:
   - **Water Hardness:** Set your local water hardness level. This updates the machine's ion-exchange regenerator and dynamically adapts the limescale cleaning reminder.
     - **LED Displays** (e.g. `AXI_BI_LED`): 6 levels (`0` to `5`, corresponding to 0–90 °fH).
@@ -114,9 +114,9 @@ Washer-dryers combine standard washing controls with dedicated drying management
   - **Remember Last Cycle (Program Memo):** Choose whether the dishwasher powers on with the last used program selected.
   - *How to configure:* These settings are available during initial onboarding and can be modified at any time via **Settings > Devices & Services > Candy > Configure**. Changes are transmitted immediately to the machine over local Wi-Fi.
 - **Live Diagnostic Sensors:** Real-time hardware settings are exposed as diagnostic entities on your device page:
-  - `sensor.<device>_dishwasher_water_hardness`: Current hardware hardness register (`r7`).
-  - `sensor.<device>_dishwasher_buzzer`: End-of-cycle acoustic chime status (`r6`).
-  - `binary_sensor.<device>_dishwasher_remember_last_cycle`: Last cycle memory status (`r8`).
+  - `sensor.<device>_water_hardness`: Current hardware hardness register (`r7`).
+  - `sensor.<device>_buzzer_volume`: End-of-cycle acoustic chime status (`r6`).
+  - `binary_sensor.<device>_remember_last_cycle`: Last cycle memory status (`r8`).
 - **Delay Start:** Program start delays in minutes or hours to run dishes during cheaper off-peak electricity hours.
 - **Door Safety & Interlocks:** Cycles are safely locked out whenever the door is open or the physical knob is turned away from the Wi-Fi position.
 
@@ -186,9 +186,9 @@ Pre-configured Lovelace dashboard cards using [Mushroom Cards](https://github.co
 
 #### Requirements & Setup
 
-1. **Install Mushroom Cards:** Install [Mushroom Cards](https://github.com/piitaya/lovelace-mushroom) via **HACS > Frontend** (or manually). The cards require `custom:mushroom-template-card` and `custom:mushroom-chips-card`.
+1. **Install Mushroom Cards:** Install [Mushroom Cards](https://github.com/piitaya/lovelace-mushroom) from Marketplace on Home Assistant 2026.11 and later, or through HACS on older versions. The [card setup guide](../dashboard/README.md) lists the dependencies.
 2. **Add Manual Card:** Edit your dashboard, click **Add Card**, and choose **Manual** at the bottom.
-3. **Paste & Configure `<machine_name>`:** Copy the card YAML and replace every occurrence of `<machine_name>` with your device's entity prefix (e.g. `washing_machine` if your main status sensor is `sensor.washing_machine`).
+3. **Paste & Configure `<machine_name>`:** Copy the card YAML, replace `<machine_name>`, and compare each referenced entity ID with those in your installation. IDs can vary with language and Home Assistant settings.
 
 For complete card details and setup instructions, see the [`dashboard/`](../dashboard/README.md) directory.
 
@@ -197,7 +197,7 @@ For complete card details and setup instructions, see the [`dashboard/`](../dash
 The integration provides native Home Assistant device triggers for automations. You can set them up easily via the UI (**Settings > Devices & Services > Candy > your device > Automations (+)**) or in YAML:
 
 - **Cycle Progress:** Trigger automations when cycles start or complete (e.g., `washing_completed`, `drying_completed`).
-- **Maintenance Reminders:** Trigger alerts when a washing machine needs cleaning (`maintenance_limescale_due`, `clean_filter_needed`) or when a dryer's lint filter or water tank requires attention (`water_tank_full`).
+- **Maintenance Reminders:** Trigger alerts when a washing machine needs cleaning (`maintenance_limescale_due`, `maintenance_filter_due`) or when a dryer's lint filter or water tank requires attention (`clean_filter_needed`, `water_tank_full`).
 - **Error Alerts:** Trigger urgent notifications if a machine reports an error (`error_reported`).
 
 #### Example: Notify when laundry is complete
@@ -221,10 +221,10 @@ action:
 ## Frequently Asked Questions (FAQ)
 
 #### Why are the controls greyed out or unavailable?
-Controls are active only when the appliance is powered on, the door is closed, and the physical dial is set to the **Wi-Fi** or **Remote** position. If the machine is turned off or in manual mode, controls are disabled for safety.
+Check power, the physical remote-control setting, the door and the last confirmed status. Start and washer autodose require recent telemetry. Under a persistent `NO GET` response, Home Assistant marks the cached status unavailable after six minutes.
 
 #### Why does the dashboard briefly pause after I press Start or Stop?
-After sending a command, Home Assistant temporarily pauses control updates for a few seconds. This gives the appliance time to process the command and update its internal state before fetching fresh data.
+The integration waits for the appliance to settle before refreshing status. The settling delay is normally 5 seconds and is 15 seconds on DualTech.
 
 #### Can I control my appliance without internet access?
-Yes! Once set up, all cycle monitoring and remote control commands communicate **100% locally** across your home Wi-Fi network. Internet access is only needed during initial setup to download your model's program catalog and translations.
+Cycle commands and status reads use the local network. Initial Full Control setup or an explicit catalog update may require the vendor cloud.

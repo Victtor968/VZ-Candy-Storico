@@ -1,6 +1,6 @@
 # VZ-Candy — Guida italiana
 
-> **Stato del progetto: sviluppo e collaudo.** Questa guida riguarda il ramo `develop` e non annuncia una release stabile. Il fork parte da [Candy Simply-Fi 1.8.0](https://github.com/BigMoby/home-assistant-candy/commit/f479b9339a498a2373494f97045b9f4b433a4d41), commit upstream `f479b93`. `3da115a2` è un commit del fork sui comandi con telemetria in cache. Il collaudo hardware successivo è stato effettuato con la build `e88c73b`. Le correzioni ulteriori sono in verifica sul ramo `develop`.
+> **Stato del progetto: sviluppo e collaudo.** Questa guida descrive le build di sviluppo del fork. Il fork parte da [Candy Simply-Fi 1.8.0](https://github.com/BigMoby/home-assistant-candy/commit/f479b9339a498a2373494f97045b9f4b433a4d41), commit upstream `f479b93`. `3da115a2` è un commit del fork sui comandi con telemetria in cache. Il collaudo hardware successivo è stato effettuato con la build `e88c73b`. Le correzioni ulteriori sono in verifica sul ramo `develop`.
 
 VZ-Candy è un fork indipendente di [bigmoby/home-assistant-candy](https://github.com/bigmoby/home-assistant-candy), per Home Assistant. Conserva la licenza MIT e il dominio `candy`, così da mantenere la compatibilità con le configurazioni esistenti. Non è un prodotto ufficiale Candy, Hoover o Haier.
 
@@ -13,7 +13,7 @@ Il fork nasce per mantenere sotto controllo le correzioni, verificare gli aggior
 | Candy CBDO485TWME/1-S | `3D_DUAL` | Avvio, residuo, fine ciclo, programmi aggiuntivi e arresto verificati su hardware reale |
 | Altri modelli Simply-Fi | Diverse | Compatibilità ereditata dall'originale; non ricollaudata integralmente nel fork |
 
-La prova hardware è stata eseguita con Home Assistant 2026.12.2. Non equivale a una certificazione di compatibilità con tutti i modelli, firmware o versioni di Home Assistant. Per altre famiglie fare riferimento alla [matrice originale](../README.md#compatibility-note).
+Le prime prove hardware sono state eseguite su Home Assistant 2026.12.2. Le prove successive su 2026.12.3 sono riportate nel verbale. Non equivale a una certificazione di compatibilità con tutti i modelli, firmware o versioni di Home Assistant. Per altre famiglie fare riferimento alla [matrice originale](../README.md#compatibility-note).
 
 ### Correzioni introdotte nel fork
 
@@ -39,7 +39,7 @@ La prova hardware è stata eseguita con Home Assistant 2026.12.2. Non equivale a
 ### Installazione di sviluppo (manuale)
 
 1. Scaricare il sorgente dal [repository VZ-Candy](https://github.com/Victtor968/VZ-Candy), selezionando il commit o il tag concordato, non un ramo aggiornabile senza controllo. In questa fase non esiste ancora una release stabile.
-2. Estrarre la cartella `custom_components/candy` dal pacchetto e sostituire quella presente nella configurazione di Home Assistant, conservando il backup fuori dalla directory delle integrazioni attive. Non installare il fork in parallelo con l'integrazione originale: entrambi usano il dominio `candy`.
+2. Nell’archivio dei sorgenti la cartella è `custom_components/candy`. Lo ZIP manuale prodotto dalla CI contiene `candy/` alla radice. Copiare la cartella `candy` sotto `custom_components` di Home Assistant, conservando il backup fuori dalla directory delle integrazioni attive. Non installare il fork in parallelo con l'integrazione originale: entrambi usano il dominio `candy`.
 3. Controllare la configurazione (su Home Assistant OS/Supervised, ad esempio `ha core check`). Se il controllo fallisce, ripristinare il backup prima di riavviare.
 4. Riavviare Home Assistant e controllare il caricamento dell'integrazione, i log, le entità e la configurazione esistente.
 5. Se l'integrazione non è già configurata, aggiungere **Candy** da Impostazioni → Dispositivi e servizi → Aggiungi integrazione; inserire l'IP locale dell'elettrodomestico e seguire il flusso di configurazione. Il controllo completo, se supportato, richiede il catalogo programmi e può comportare un'autenticazione iniziale Simply-Fi. Non inserire credenziali in file di configurazione pubblici.
@@ -69,6 +69,8 @@ Il controllo remoto deve essere abilitato fisicamente dalla lavatrice, secondo l
 
 Il residuo è una stima generata dall'elettrodomestico, non un timer locale che diminuisce obbligatoriamente ogni 60 secondi. L'aggiornamento dipende dalla frequenza di interrogazione, dalle fasi del programma e dalla risposta del firmware. In caso di dati obsoleti aggiornare lo stato, senza ripetere alla cieca un comando già inviato.
 
+Sulla CBDO485TWME/1-S, `DelVal` esprime il numero di ore di ritardo. Home Assistant stima l’orario di partenza dalla prima lettura valida con la partenza programmata e lo mantiene durante l’attesa. Un nuovo caricamento dell’integrazione può ricostruire la stima. `RemTime` indica la durata del ciclo stimata dal firmware.
+
 ## 4. Plancia Home Assistant
 
 La plancia utilizzata nel collaudo è una configurazione Lovelace separata dall'integrazione, con:
@@ -86,16 +88,18 @@ I sensori di potenza e gli identificativi delle entità sono specifici dell'inst
 
 - Se il comando non è disponibile: verificare alimentazione, rete, posizione del selettore, controllo remoto e aggiornamento dello stato.
 - Se il tempo residuo è anomalo: annotare modello, tipo interfaccia, firmware (se disponibile), programma, valore mostrato sul display e valore HA alla stessa ora.
-- Consultare i log di Home Assistant prima di reinstallare. Per la diagnostica della comunicazione il progetto originale mette a disposizione `tools/simplyfi.py`; consultare la relativa documentazione prima dell'uso.
+- Consultare i log di Home Assistant prima di reinstallare. Se la voce Candy è già configurata, usare «Scarica diagnostica» dal menu della voce. Prima di allegare il file a una segnalazione pubblica, rileggerlo ed eliminare eventuali dati identificativi.
 - Non pubblicare IP o MAC privati, seriali, credenziali, chiavi di cifratura, token, configurazioni complete o log non verificati. Non esporre l'API locale dell'elettrodomestico a Internet.
 - Segnalare problemi specifici del fork su [GitHub](https://github.com/Victtor968/VZ-Candy/issues), se la funzione Issues è abilitata. Allegare solo dati necessari e anonimizzati.
 
 
 Per diagnosticare un singolo avvio della lavatrice, impostare a `debug` il solo logger
 `custom_components.candy.washer_start`. Due righe con lo stesso `id` associano
-il programma, il valore di asciugatura inviato (`Option` su DualTech, `Dry`
-sulle altre interfacce che lo usano) e l'esito della scrittura al primo `DryT`
-presente nelle successive risposte di stato. `http_200_without_rejection` indica
+il programma, i campi di asciugatura presenti nella richiesta e l'esito della
+scrittura al primo `DryT`. Nel ciclo combinato verificato sulla CBDO485TWME/1-S
+l'integrazione invia l'obiettivo di asciugatura nel campo `Dry`. Il valore di
+stato `DryT` proviene dalle successive letture della lavatrice.
+`http_200_without_rejection` indica
 che la richiesta HTTP è riuscita e che il client non ha riconosciuto un rifiuto
 esplicito. `first_DryT=0` indica che la Candy ha riportato un valore zero.
 
@@ -164,7 +168,7 @@ done
 Per la suite completa usa `docker compose run --rm --no-deps -T test-2025-10-4`
 e `docker compose run --rm --no-deps -T test`. Ogni ambiente deve raggiungere
 una copertura delle righe di almeno **99,50%** per `custom_components.candy`.
-La release attende entrambi gli esiti sul commit del tag.
+La [guida della pipeline](ci.md) documenta anche Hassfest, HACS, lo ZIP manuale e le condizioni per la pubblicazione.
 
 ### Collaudo del 21 dicembre 2026 — Home Assistant 2026.12.3
 
@@ -264,7 +268,7 @@ Il lavoro di sviluppo rimane in `develop`; il ramo `main` e i tag stabili si agg
 - Programmi aggiuntivi compatibili e diagnostica dei comandi non confermati.
 - Richieste statistiche esplicite concorrenti sincronizzate; test aggiuntivi per regressioni e recupero.
 
-La versione è una proposta per mantenere l'ordinamento rispetto alla versione 1.8.0 del progetto derivato. Non è stato creato alcun tag e la release resta bloccata fino a suite verde e collaudo reale della build candidata.
+La versione 1.8.1 è una proposta. La pipeline richiede la matrice, Hassfest, HACS e la corrispondenza tra tag e manifest. Il collaudo reale della revisione candidata e la migrazione attraverso Marketplace richiedono una verifica separata prima della pubblicazione.
 
 
 ### Diagnostica del firmware CBDO485TWME/1-S

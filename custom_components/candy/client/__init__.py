@@ -372,7 +372,7 @@ class CandyClient:
                 endpoints["http-read.json"] = telemetry
         except Exception as err:
             endpoints["http-read.json"] = {
-                "error": f"Error fetching /http-read.json: {err!r}"
+                "error": f"Error fetching /http-read.json: {type(err).__name__}"
             }
             endpoints["http-getStatistics.json"] = {
                 "status": "Skipped: device is unreachable"
@@ -396,7 +396,7 @@ class CandyClient:
                     endpoints["http-getStatistics.json"] = stats_data
             except Exception as err:
                 endpoints["http-getStatistics.json"] = {
-                    "error": f"Error fetching statistics: {err!r}"
+                    "error": f"Error fetching statistics: {type(err).__name__}"
                 }
         else:
             if is_legacy_dw:

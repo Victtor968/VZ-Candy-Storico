@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Remote Control & Dial Readiness Guide
-    url: https://github.com/bigmoby/home-assistant-candy/blob/main/docs/remote-control.md
-    about: Check hardware prerequisites, dial positions, and safety gating rules for Full Control.
-  - name: Network Discovery & simplyfi.py Diagnostic Tool
-    url: https://github.com/bigmoby/home-assistant-candy#simplyfi-tool
-    about: Learn how to find your appliance IP and run tools/simplyfi.py locally.
+  - name: VZ-Candy remote control guide
+    url: https://github.com/Victtor968/VZ-Candy/blob/develop/docs/remote-control.md
+    about: Check appliance prerequisites and the availability of remote controls.
+  - name: VZ-Candy diagnostics and support
+    url: https://github.com/Victtor968/VZ-Candy/blob/develop/README.md#diagnostics-and-support
+    about: Read how to collect and review diagnostics before sharing them.

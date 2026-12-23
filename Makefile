@@ -23,7 +23,7 @@ lint: lint-ruff lint-ty ## Run all linting checks
 
 lint-ruff: ## Run ruff linting
 	@echo "🔍 Running ruff linting..."
-	@bash -c "source venv/bin/activate && python3 -m ruff check custom_components/candy/"
+	@bash -c "source venv/bin/activate && python3 -m ruff check . && python3 -m ruff format --check ."
 
 lint-ty: ## Run ty type checking
 	@echo "🔍 Running ty type checking..."
@@ -75,6 +75,7 @@ develop: ## Start Home Assistant with this integration loaded (requires HA insta
 	@echo "🔧 Starting Home Assistant in development mode..."
 	@./scripts/develop
 
-check: lint-ruff test ## Run all checks (lint + test)
+check: lint test ## Run local lint, formatting, type checks, and tests
 
-ci: setup check ## Run CI pipeline locally
+ci: ## Run both Docker test environments, coverage gates, and Hassfest
+	@./scripts/ci

@@ -41,17 +41,18 @@ body:
   - type: markdown
     attributes:
       value: |
-        ### Required Logs & Diagnostics
-        * **Home Assistant Diagnostics:** Go to **Settings → Devices & Services → Candy → `⋮` → Download diagnostics** (or **Download diagnostics** on the integration entry) and drag & drop the `.json` file below. *(If setup failed before an entry was created, download [`tools/simplyfi.py`](https://github.com/bigmoby/home-assistant-candy/blob/main/tools/simplyfi.py) — standalone Python 3 script, no external dependencies — and attach `python3 simplyfi.py <YOUR_APPLIANCE_IP> diagnose` output instead.)*
-        * **Home Assistant Logs:** Paste relevant errors/tracebacks from **Settings → System → Logs** (ideally with `custom_components.candy: debug` enabled).
+        ### Diagnostics and Logs
+        For a configured appliance, open **Settings → Devices & Services → Candy** and choose **Download diagnostics** in the integration menu.
+        Review the file and remove personal data before attaching it. If setup failed, share the error shown during setup and relevant redacted Home Assistant log lines.
+        Keep passwords, tokens, network addresses, serial numbers and raw captures out of public issues.
 
   - type: textarea
     id: diagnostics
     attributes:
-      label: Diagnostics (.json or simplyfi.py output)
-      description: Drag & drop your HA diagnostics `.json` file here, or paste `simplyfi.py diagnose` output if setup failed.
+      label: Redacted Home Assistant Diagnostics
+      description: Attach the reviewed JSON if available. If setup failed, describe the error instead.
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: logs

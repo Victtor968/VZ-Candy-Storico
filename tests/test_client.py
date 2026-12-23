@@ -707,7 +707,9 @@ async def test_fetch_all_endpoints_success(hass, aioclient_mock):
 
 async def test_fetch_all_endpoints_read_error(hass, aioclient_mock):
     """Test fetch_all_endpoints handles unreachable device on initial read."""
-    aioclient_mock.get(f"http://{TEST_IP}/http-read.json", status=500)
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json", status=500, text="private-body-test-only"
+    )
 
     client = CandyClient(
         async_get_clientsession(hass),
@@ -717,7 +719,12 @@ async def test_fetch_all_endpoints_read_error(hass, aioclient_mock):
         interface_type="",
     )
     endpoints = await client.fetch_all_endpoints()
-    assert "error" in endpoints["http-read.json"]
+    assert (
+        endpoints["http-read.json"]["error"]
+        == "Error fetching /http-read.json: ValueError"
+    )
+    assert TEST_IP not in repr(endpoints)
+    assert "private-body-test-only" not in repr(endpoints)
     assert "http-config.json" not in endpoints
     assert endpoints["http-getStatistics.json"] == {
         "status": "Skipped: device is unreachable"
@@ -745,7 +752,12 @@ async def test_fetch_all_endpoints_stats_error(hass, aioclient_mock):
     """Test fetch_all_endpoints records errors when statistics fetch fails."""
     telemetry = {"statusLavatrice": {"MachMd": "2"}}
     aioclient_mock.get(f"http://{TEST_IP}/http-read.json", json=telemetry)
-    aioclient_mock.get(f"http://{TEST_IP}/http-prepareStatistics.json", status=500)
+    aioclient_mock.get(f"http://{TEST_IP}/http-prepareStatistics.json", status=200)
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-getStatistics.json",
+        status=500,
+        text="private-stats-test-only",
+    )
 
     client = CandyClient(
         async_get_clientsession(hass),
@@ -757,7 +769,12 @@ async def test_fetch_all_endpoints_stats_error(hass, aioclient_mock):
     endpoints = await client.fetch_all_endpoints()
     assert endpoints["http-read.json"] == telemetry
     assert "http-config.json" not in endpoints
-    assert "error" in endpoints["http-getStatistics.json"]
+    assert (
+        endpoints["http-getStatistics.json"]["error"]
+        == "Error fetching statistics: ValueError"
+    )
+    assert TEST_IP not in repr(endpoints)
+    assert "private-stats-test-only" not in repr(endpoints)
 
 
 async def test_fetch_all_endpoints_non_stats_appliance(hass, aioclient_mock):

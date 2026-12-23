@@ -16,10 +16,10 @@
 
 [![Support original author Fabio Mauro](https://img.shields.io/badge/donate-BuyMeCoffee-yellow.svg)](https://www.buymeacoffee.com/bigmoby)
 
-A highly optimized custom component for [Home Assistant](https://homeassistant.io) that effortlessly integrates Candy, Haier and Hoover home appliances that use the Simply-Fi protocol (Candy Simply-Fi, Hoover Wizard).
-
-Fully compliant with strictly-typed Home Assistant (>= 2024.x) development standards, it features **Zero-Configuration Automatic Decryption**—making setup purely plug-and-play.
-
+VZ-Candy integrates compatible Candy, Haier and Hoover Simply-Fi appliances
+with Home Assistant. The [CI matrix](docs/ci.md) tests Home Assistant 2025.10.4
+and 2026.12.3. The [Italian guide](docs/VZ-Candy-IT.md) records the hardware
+checks performed on the Candy CBDO485TWME/1-S.
 ---
 
 ## ✨ Features
@@ -32,8 +32,7 @@ Fully compliant with strictly-typed Home Assistant (>= 2024.x) development stand
   - 🍳 Oven
   - 🍷 Wine Cooler / Cellar
 - **Full Remote Control:** Complete interactive control panel for **washing machines**, **washer-dryer combos**, **tumble dryers** and **dishwashers** (see the [compatibility matrix](#compatibility-note) for supported and tested models). Select localized programs, adjust wash & dry parameters (temp, spin speed, soil level, drying mode), start/pause/stop cycles, and track remote status.
-- **Zero-Config Decryption:** Say goodbye to manually extracting encryption keys. This integration boasts a natively built-in *sliding-window/known-plaintext* algorithm that unlocks your device seamlessly in fractions of a second during setup.
-- **Strict HA Compatibility:** Type checked with [ty](https://github.com/astral-sh/ty) on every pull request.
+- **Strict HA Compatibility:** Type checked with [ty](https://github.com/astral-sh/ty) in both Home Assistant CI jobs.
 - Uses the **local device API** for real-time responsiveness, even in Full Control mode: the Simply-Fi Cloud is used once only to download detailed information about your appliance.
 - Creates dedicated, native semantic sensors (e.g., remaining time, current status, machine cycle) and exposes granular information cleanly as sensor attributes.
 - **Intelligent Fault Notifications & Error Handling:** Intercepts appliance error codes and shows persistent Home Assistant notifications with authentic vendor troubleshooting steps
@@ -65,15 +64,15 @@ Full Control mode turns the integration into an interactive remote panel for **w
 ### Key Improvements Over the Official App
 
 - **Direct Dashboard Control:** Monitor and run cycles directly from Home Assistant without opening the mobile app.
-- **Faster Responsiveness:** Fast 20-second wake-up detection when the machine turns on, plus immediate state refresh (~5s) after sending commands.
+- **Native Polling:** Polling and command settling depend on the appliance. The verified CBDO485TWME/1-S uses a 20-second interval while a cycle is running or a delayed start is pending.
 - **Persistent Error Guidance:** Troubleshooting instructions appear right in Home Assistant and clear automatically once the machine fault is resolved.
-- **Accurate Cycle Tracking:** Fixes the vendor app's 8-bit counter overflow bug (which resets total wash counts after 256 cycles) and provides precise finish time estimates.
+- **Cycle Tracking:** Remaining time is the appliance's estimate. When a firmware rejects a statistics request, Candy can retain the last confirmed counters.
 
 ### Compatibility Note
 
 The remote control functionality has been implemented across multiple appliance families. See the compatibility tables below for supported hardware, interface types, and testing status.
 
-Untested or unlisted appliances families may not behave correctly. If such cases, please open an [fork issue](https://github.com/Victtor968/VZ-Candy/issues) and attach the output of the `simplyfi.py`  tool. Feedback is very welcome.
+The tables record upstream hardware coverage. For an unlisted appliance or unexpected behavior, open a [fork issue](https://github.com/Victtor968/VZ-Candy/issues) and include the exact model and the information listed under [Diagnostics and support](#diagnostics-and-support).
 
 #### Washing Machines & Washer-Dryers
 
@@ -104,118 +103,38 @@ Untested or unlisted appliances families may not behave correctly. If such cases
 
 ## 🛠️ Installation
 
-### Method 1: HACS (Recommended)
+### VZ-Candy development builds
 
-> The following steps describe the upstream integration. For VZ-Candy development builds, use the [fork guide](docs/VZ-Candy-IT.md). Do not install or update from the upstream listing over VZ-Candy.
-1. Install [HACS](https://hacs.xyz/). Not required since Home Assistant 2026.11, renamed to **Marketplace**.
-2. Go to the HACS/Marketplace page, search for `Candy Simply-Fi` and download it.
-3. Restart Home Assistant.
-4. Go to **Settings > Devices & Services**, click **Add integration** and search for `Candy`.
-5. Enter the **IP Address** of your appliance.
-6. If available, you can choose to enable Full Control of your appliance.
-    - **One-Time Cloud Sign-In:** Enter your Simply-Fi credentials once to download your device's program catalog and encryption key. Credentials are discarded immediately and never stored.
-    - **Customize:** Choose your preferred display language for program names and descriptions (10 languages available), and optionally configure maintenance thresholds.
-6. The integration will automatically authenticate, decrypt if necessary, and assign the appliance to your dashboard!
-7. If using Full Control, install the relevant dashboard card, (see [`dashboards`](dashboard/README.md))
+Use a specific commit and a separate Home Assistant instance for initial
+testing. The [Italian guide](docs/VZ-Candy-IT.md#2-installazione-e-aggiornamenti)
+covers backup, manual installation and rollback. VZ-Candy and the upstream
+integration both use the `candy` domain. Select a single source for the code
+and its updates.
 
-### Method 2: Manual
-1. Copy the `custom_components/candy` folder into your Home Assistant's `custom_components` directory.
-2. Restart Home Assistant and add `Candy` via the UI.
+Home Assistant 2026.11 and later use the built-in Marketplace. Earlier
+versions use HACS. The upstream listing installs upstream Candy Simply-Fi.
+See the [migration notes](docs/VZ-Candy-IT.md#validazione-marketplace-e-sicurezza-della-migrazione)
+before switching an existing installation to VZ-Candy.
 
----
+## Diagnostics and support
 
-<a id="simplyfi-tool"></a>
+Open a [fork issue](https://github.com/Victtor968/VZ-Candy/issues) with your
+appliance model, Home Assistant version, VZ-Candy commit and steps to
+reproduce the behavior. Include what the physical display shows when it
+differs from Home Assistant.
 
-## 🚀 Built-in Debugging Tool (`simplyfi.py` v2.1.0)
+For a configured appliance, open **Settings → Devices & Services → Candy**
+and choose **Download diagnostics** from the integration menu. Review the
+file and remove personal data before attaching it to a public issue. Share
+only relevant, redacted log lines if setup failed before a diagnostics export
+was available. Use your router's device list to find the appliance's local
+address.
 
-Want to troubleshoot network reachability, verify your 16-character encryption key, test remote control readiness, or inspect raw and decoded telemetry from your appliance? We've got you covered:
+## Development
 
-Inside the `tools/` folder, you'll find the standalone `simplyfi.py` diagnostic suite. It runs from any terminal independently from Home Assistant:
-
-```bash
-# 1. Recover your 16-character XOR key automatically
-python3 tools/simplyfi.py <YOUR_APPLIANCE_IP> getkey
-
-# 2. Inspect real-time decoded telemetry in a human-readable table
-python3 tools/simplyfi.py <YOUR_APPLIANCE_IP> inspect
-
-# 3. Audit remote control prerequisites and physical dial knob position
-python3 tools/simplyfi.py <YOUR_APPLIANCE_IP> remote
-
-# 4. Fetch cycle statistics via the 2-step handshake (prepare + fetch)
-python3 tools/simplyfi.py <YOUR_APPLIANCE_IP> stats
-
-# 5. Generate a complete, sanitized diagnostic report for GitHub issues
-python3 tools/simplyfi.py <YOUR_APPLIANCE_IP> diagnose
-```
-
-Supports all 10 appliance families: Washing Machines, Washer-Dryers, Tumble Dryers, Dishwashers, Ovens, Wine Coolers, Refrigerators/Freezers, Kitchen Hoods, Induction/Gas Cooktops, and Robot Vacuums. For full details and command grammar, see [`tools/agents.md`](tools/agents.md).
-
----
-
-## 🔍 Finding Your Appliance on the Network
-
-Not sure what IP address your Candy appliance has? Run this one-liner from any terminal on the **same local network** as your device.
-
-> **Prerequisite:** replace `192.168.1` with your actual subnet if different (check your router settings).
-
-```bash
-# Scan the entire subnet for Candy Simply-Fi appliances
-for i in $(seq 1 254); do
-  result=$(curl -s --max-time 1 "http://192.168.1.$i/http-read.json?encrypted=0" 2>/dev/null)
-  [ -n "$result" ] && echo "192.168.1.$i: $result"
-done
-```
-
-The script probes every host on the subnet for the Candy local API endpoint. Any appliance that responds will print its IP address alongside its raw JSON status — for example:
-
-```
-192.168.1.79: { "statusLavatrice": { "WiFiStatus": "1", ... } }
-```
-
-Use that IP when configuring the integration in Home Assistant.
-
----
-
-## 🙋 My device isn't supported. Can you help?
-
-Absolutely! If you have an appliance that is not supported yet (e.g. Refrigerator, Hood, Cooktop, or a new Dishwasher/Oven variant), or you notice odd readings, please open a new [fork issue](https://github.com/Victtor968/VZ-Candy/issues) with the following information:
-
-1. Run the diagnostic tool (sanitized by default; use `--raw` if unredacted output is needed):
-   ```bash
-   python3 tools/simplyfi.py <YOUR_APPLIANCE_IP> diagnose
-   ```
-2. Paste the generated Markdown output directly into your issue. It automatically includes sanitized device configuration, decoded telemetry registers, raw JSON payloads, and cycle counters while redacting sensitive Wi-Fi credentials, MAC addresses, and encryption keys.
-
----
-
-## 👨‍💻 Develop
-
-If you want to contribute, test features or build new integrations, the environment is fully automated.
-
-### Quick Start
-Setup the development environment using our rapid bash scripts:
-```bash
-make setup
-```
-
-### Available Commands
-Use the `Makefile` for all standard operations:
-```bash
-make setup         # Setup development environment and venv
-make check         # Run all checks (lint + test)
-make lint          # Run ruff spacing and ty static type checking
-make format        # Format python code to meet standard
-make test          # Run tests with coverage
-make clean         # Deep clean cache folders
-```
-
-### Development Tools (Pre-Commit)
-We rely on Github rigorous standards to maintain 100% Home Assistant compliance.
-You can install our native pre-commit hooks that format and protect every single push:
-```bash
-make pre-commit-install
-```
+[Contributing](CONTRIBUTING.md) covers local setup and test commands.
+The [CI and release guide](docs/ci.md) documents workflow triggers, the
+coverage threshold, the package validators and the release gate.
 
 ---
 

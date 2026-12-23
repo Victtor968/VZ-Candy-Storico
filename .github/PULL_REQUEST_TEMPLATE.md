@@ -12,8 +12,8 @@
 
 ## Checklist
 
-- [ ] I ran `make lint` and `make test`, and they pass.
+- [ ] I ran `make ci` or recorded the equivalent Docker checks for both supported Home Assistant versions.
 - [ ] I take full responsibility for this change: I understand every line and I can answer questions about it (using AI tools is fine).
 - [ ] There are no AI signatures in the commits or in this description (no `Co-Authored-By` for AI tools, no session links, no "Generated with ...").
 
-See [CONTRIBUTING.md](https://github.com/bigmoby/home-assistant-candy/blob/main/CONTRIBUTING.md) for more details.
+See [CONTRIBUTING.md](https://github.com/Victtor968/VZ-Candy/blob/develop/CONTRIBUTING.md) for more details.

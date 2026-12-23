@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
@@ -28,34 +29,50 @@ TO_REDACT = {
     CONF_KEY_MAC_ADDRESS,
     CONF_KEY_SERIAL_NUMBER,
     # Network and credential fields in raw endpoints
+    "access_token",
+    "authorization",
+    "email",
+    "refresh_token",
+    "token",
+    "username",
     "password",
-    "PASSWORD",
     "passphrase",
     "pwd",
     "key",
     "encryption_key",
-    "ENCRYPT_KEY",
+    "encrypt_key",
     "ssid",
-    "SSID",
     "bssid",
-    "BSSID",
     "mac",
-    "MAC",
     "macaddr",
     "mac_address",
     "ip",
-    "IP",
     "ipaddr",
     "ip_address",
     "gateway",
     "netmask",
     "dns",
     "serial",
-    "SERIAL",
     "serial_number",
     "sn",
-    "SN",
 }
+
+
+def _sensitive_keys(data: Any) -> Iterator[str]:
+    """Find the spelling used for private fields in registries and wire replies."""
+    if isinstance(data, Mapping):
+        for key, value in data.items():
+            if isinstance(key, str) and key.casefold() in TO_REDACT:
+                yield key
+            else:
+                yield from _sensitive_keys(value)
+    elif isinstance(data, (list, tuple)):
+        for value in data:
+            yield from _sensitive_keys(value)
+
+
+def _redact(data: dict[str, Any]) -> dict[str, Any]:
+    return async_redact_data(data, set(_sensitive_keys(data)))
 
 
 def _serialize_data(data: Any) -> Any:
@@ -66,7 +83,7 @@ def _serialize_data(data: Any) -> Any:
         return asdict(data)
     if isinstance(data, dict):
         return data
-    return str(data)
+    return {"type": type(data).__name__}
 
 
 async def async_get_config_entry_diagnostics(
@@ -86,11 +103,13 @@ async def async_get_config_entry_diagnostics(
         try:
             endpoints = await client.fetch_all_endpoints()
         except Exception as err:
-            endpoints = {"error": f"Failed to fetch endpoints: {err!r}"}
+            endpoints = {"error": f"Failed to fetch endpoints: {type(err).__name__}"}
     else:
         endpoints = {"status": "Client not initialized"}
 
     # 2. Perform deep telemetry dissection if read payload is present
+    # Decoded registers also carry copies of values from the original payload.
+    endpoints = _redact(endpoints)
     read_payload = endpoints.get("http-read.json")
     if (
         isinstance(read_payload, dict)
@@ -156,4 +175,4 @@ async def async_get_config_entry_diagnostics(
         "dissection": dissection,
     }
 
-    return async_redact_data(diag_data, TO_REDACT)
+    return _redact(diag_data)
