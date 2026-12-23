@@ -1,6 +1,9 @@
 """Verify remote command guards for tumble dryers and dishwashers."""
 
+import asyncio
 from datetime import timedelta
+import json
+from unittest.mock import patch
 
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError
@@ -11,7 +14,9 @@ from pytest_homeassistant.common import load_fixture
 from custom_components.candy.client import CandyCommandRejected
 from custom_components.candy.const import (
     CONF_KEY_MODE,
+    DATA_KEY_CLIENT,
     DATA_KEY_COORDINATOR,
+    DATA_KEY_STATS_COORDINATOR,
     DATA_KEY_WRITE_PENDING,
     DOMAIN,
     MODE_FULL_CONTROL,
@@ -144,3 +149,78 @@ async def test_remote_stop_accepts_only_recent_cached_status(
     )
     assert len(_writes(aioclient_mock)) == (0 if age == 360 else 1)
     assert entry_data.get(DATA_KEY_WRITE_PENDING, 0) == 0
+
+
+async def test_dishwasher_stop_waits_for_statistics(hass, aioclient_mock):
+    statistics = '{"statusCounters":{"Program1":"51"}}'
+    statistics_url = f"http://{TEST_IP}/http-getStatistics.json?encrypted=0"
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        load_fixture(_RUNNING),
+        statistics,
+        {CONF_KEY_MODE: MODE_FULL_CONTROL},
+    )
+    aioclient_mock.get(_WRITE_URL, json={"response": "SUCCESS"})
+    data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = data[DATA_KEY_COORDINATOR]
+    client = data[DATA_KEY_CLIENT]
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "button", DOMAIN, UNIQUE_ID_DISHWASHER_STOP_BUTTON.format(entry.entry_id)
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+    assert coordinator.status_fresh
+    reading = asyncio.Event()
+    release = asyncio.Event()
+    queued = asyncio.Event()
+    fetch = client._fetch_and_decode_endpoint_unlocked
+    send = client.send_command
+
+    async def hold_statistics(url):
+        if url != statistics_url:
+            return await fetch(url)
+        assert client._lock.locked()
+        reading.set()
+        await release.wait()
+        return json.loads(statistics)
+
+    async def observe_stop(command):
+        queued.set()
+        await send(command)
+
+    with (
+        patch.object(
+            client, "_fetch_and_decode_endpoint_unlocked", side_effect=hold_statistics
+        ),
+        patch.object(client, "send_command", side_effect=observe_stop),
+    ):
+        stop_task = None
+        statistics_task = asyncio.create_task(
+            data[DATA_KEY_STATS_COORDINATOR].async_refresh()
+        )
+        try:
+            await asyncio.wait_for(reading.wait(), timeout=5)
+            assert data[DATA_KEY_WRITE_PENDING] == 1
+            assert coordinator.statistics_pending
+            assert not coordinator.status_fresh
+            assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+            stop_task = asyncio.create_task(
+                hass.services.async_call(
+                    "button", "press", {"entity_id": entity_id}, blocking=True
+                )
+            )
+            await asyncio.wait_for(queued.wait(), timeout=5)
+            assert data[DATA_KEY_WRITE_PENDING] == 2
+            assert not _writes(aioclient_mock)
+        finally:
+            release.set()
+            await asyncio.wait_for(statistics_task, timeout=5)
+            if stop_task is not None:
+                await asyncio.wait_for(stop_task, timeout=5)
+
+    writes = _writes(aioclient_mock)
+    assert len(writes) == 1
+    assert writes[0][1].query["Reset"] == "1"
+    assert not coordinator.statistics_pending
+    assert data[DATA_KEY_WRITE_PENDING] == 0

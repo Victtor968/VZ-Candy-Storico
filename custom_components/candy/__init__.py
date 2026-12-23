@@ -808,7 +808,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 domain_data[DATA_KEY_WRITE_PENDING] = (
                     domain_data.get(DATA_KEY_WRITE_PENDING, 0) + 1
                 )
+                coordinator.statistics_pending = True
                 try:
+                    coordinator.async_update_listeners()
                     async with asyncio.timeout(40):
                         stats = cast(
                             DishwasherStatistics,
@@ -836,6 +838,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                     raise UpdateFailed(f"Error fetching statistics: {err!r}") from err
                 finally:
                     domain_data[DATA_KEY_WRITE_PENDING] -= 1
+                    coordinator.statistics_pending = False
+                    coordinator.async_update_listeners()
 
             dw_stats_coordinator = DataUpdateCoordinator(
                 hass,

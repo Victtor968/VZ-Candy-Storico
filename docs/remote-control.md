@@ -69,7 +69,7 @@ The following controls are available on supported models, depending on appliance
 | Controls | Checks and errors |
 | --- | --- |
 | Regular remote cycle buttons on washers, washer-dryers, standalone dryers and dishwashers | Require remote control, confirmed telemetry at most 90 seconds old, and no statistics read or write pending. The buttons recheck availability before sending and surface a firmware rejection as a Home Assistant error. |
-| Stop on those appliance families | Can use the last known remote state for less than six minutes when that state permits cancellation. Washer Stop can wait behind a statistics read. A dishwasher statistics read still makes Stop temporarily unavailable. Confirm that the appliance has stopped. |
+| Stop on those appliance families | Can use the last known remote state for less than six minutes when that state permits cancellation. On washers, washer-dryers and dishwashers it can wait behind a statistics read. Confirm that the appliance has stopped. |
 | Washer autodose | Requires confirmed telemetry at most 90 seconds old and an enabled remote state. |
 
 The shared client treats HTTP 200 with an explicit `ERROR` or `NO GET` reply
