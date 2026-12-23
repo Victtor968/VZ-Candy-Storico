@@ -186,6 +186,7 @@ class CandyClient:
         interface_type: str,
         *,
         remaining_time_in_minutes: bool = False,
+        delay_in_hours: bool = False,
         strict_legacy_statistics_prepare: bool = False,
     ):
         self.session = (
@@ -196,6 +197,7 @@ class CandyClient:
         self.use_encryption = use_encryption
         self.interface_type = interface_type
         self.remaining_time_in_minutes = remaining_time_in_minutes
+        self.delay_in_hours = delay_in_hours
         self.strict_legacy_statistics_prepare = strict_legacy_statistics_prepare
         self.is_dishwasher: bool = False
         self._lock = asyncio.Lock()
@@ -429,6 +431,7 @@ class CandyClient:
             status = WashingMachineStatus.from_json(
                 resp_json["statusLavatrice"],
                 remaining_time_in_minutes=self.remaining_time_in_minutes,
+                delay_in_hours=self.delay_in_hours,
             )
         elif "statusForno" in resp_json:
             status = OvenStatus.from_json(resp_json["statusForno"])

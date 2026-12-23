@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .client import CandyClient
-from .client.model import WashingMachineStatistics, WashingMachineStatus
+from .client.model import MachineState, WashingMachineStatistics, WashingMachineStatus
 
 
 class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
@@ -40,16 +40,26 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
         self.status_confirmed = False
         self.last_successful_read: datetime | None = None
         self._last_successful_read_monotonic: float | None = None
+        self.wash_scheduled_start: datetime | None = None
         self.statistics_pending = False
         self._autodose_lock = asyncio.Lock()
         self._desired_detergent: bool | None = None
         self._desired_softener: bool | None = None
 
-    def confirm_status_read(self) -> None:
+    def confirm_status_read(self, status: object) -> None:
         """Record a real, successfully decoded appliance status, never cache."""
         self.last_successful_read = datetime.now(UTC)
         self._last_successful_read_monotonic = time.monotonic()
         self.status_confirmed = True
+        if self.client.delay_in_hours and isinstance(status, WashingMachineStatus):
+            delay = status.delay_value or 0
+            if status.machine_state != MachineState.DELAYED_START_PROGRAMMED:
+                self.wash_scheduled_start = None
+            elif self.wash_scheduled_start is None and delay > 0:
+                # Whole-hour countdown values cannot refine the original start time.
+                self.wash_scheduled_start = self.last_successful_read + timedelta(
+                    minutes=delay
+                )
 
     @property
     def status_fresh(self) -> bool:

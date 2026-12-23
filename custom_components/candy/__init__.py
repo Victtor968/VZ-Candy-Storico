@@ -380,9 +380,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     interface_type = config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
 
     session = async_get_clientsession(hass)
-    # This washer-dryer firmware reports RemTime in minutes, unlike the
-    # seconds-based washing-machine protocol used by other models.
-    remaining_time_in_minutes = (
+    # This washer-dryer firmware reports RemTime in minutes and DelVal in hours.
+    verified_cbdo = (
         str(interface_type or "").strip().upper() == "3D_DUAL"
         and str(config_entry.data.get(CONF_KEY_DEVICE_MODEL, "")).strip().upper()
         == "CBDO485TWME/1-S"
@@ -393,8 +392,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         encryption_key,
         use_encryption,
         interface_type,
-        remaining_time_in_minutes=remaining_time_in_minutes,
-        strict_legacy_statistics_prepare=remaining_time_in_minutes,
+        remaining_time_in_minutes=verified_cbdo,
+        delay_in_hours=verified_cbdo,
+        strict_legacy_statistics_prepare=verified_cbdo,
     )
 
     @callback
@@ -445,13 +445,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             fetch = client.status() if can_infer_off else client.status_with_retry()
             async with asyncio.timeout(poll_timeout):
                 status = await fetch
-                coordinator.confirm_status_read()
+                coordinator.confirm_status_read(status)
                 _LOGGER.debug("Fetched status: %s", status)
                 last_known_status = status
                 consecutive_timeouts = 0
                 coordinator.update_interval = (
                     SCAN_INTERVAL_ACTIVE_TESTED_WASHER
-                    if remaining_time_in_minutes
+                    if verified_cbdo
                     and isinstance(status, WashingMachineStatus)
                     and status.machine_state
                     in {
@@ -679,7 +679,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             UNIQUE_ID_WASH_DRY_TOTAL_CYCLES.format(config_entry.entry_id),
         )
         if (
-            remaining_time_in_minutes
+            verified_cbdo
             or stats_coordinator.last_update_success
             or stats_entity_id is not None
             or dry_stats_entity_id is not None

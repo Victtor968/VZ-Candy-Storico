@@ -167,6 +167,7 @@ from .const import (
     WASH_OPTION_DURATION_DELTAS_STANDARD,
     WASH_OPTIONS,
 )
+from .coordinator import CandyDataUpdateCoordinator
 from .helpers import (
     cycles_remaining,
     device_info_for,
@@ -1478,6 +1479,13 @@ class CandyWashEstimatedDurationSensor(CandyBaseSensor):
 
     @property
     def native_value(self) -> StateType:
+        if _is_verified_cbdo_washer(self.config_entry):
+            status = cast(WashingMachineStatus, self.coordinator.data)
+            if status.machine_state == MachineState.DELAYED_START_PROGRAMMED:
+                return (
+                    status.remaining_minutes if status.remaining_minutes > 0 else None
+                )
+
         registry = er.async_get(self.hass)
 
         prog_eid = registry.async_get_entity_id(
@@ -1661,7 +1669,7 @@ def _read_delay_minutes(hass, config_id) -> int:
 
 
 class CandyWashScheduledStartSensor(CandyBaseSensor):
-    """Scheduled start: now + delay. Only available when delay > 0 and machine is idle."""
+    """Preview a selected delay and show the start time once programmed."""
 
     _attr_translation_key = "wash_scheduled_start"
 
@@ -1691,10 +1699,15 @@ class CandyWashScheduledStartSensor(CandyBaseSensor):
             MachineState.DELAYED_START_PROGRAMMED,
         ):
             return False
-        return _read_delay_minutes(self.hass, self.config_id) > 0
+        return self.native_value is not None
 
     @property
     def native_value(self) -> dt.datetime | None:
+        if _is_verified_cbdo_washer(self.config_entry):
+            coordinator = cast(CandyDataUpdateCoordinator, self.coordinator)
+            if coordinator.data.machine_state == MachineState.DELAYED_START_PROGRAMMED:
+                return coordinator.wash_scheduled_start
+
         delay = _read_delay_minutes(self.hass, self.config_id)
         if delay <= 0:
             return None
@@ -1720,7 +1733,7 @@ class CandyWashScheduledStartSensor(CandyBaseSensor):
 
 
 class CandyWashScheduledFinishSensor(CandyBaseSensor):
-    """Scheduled finish: now + remaining (RUNNING/PAUSED) or now + delay + duration (IDLE)."""
+    """Estimate the finish from the current program or the reported schedule."""
 
     _attr_translation_key = "wash_scheduled_finish"
 
@@ -1769,18 +1782,7 @@ class CandyWashScheduledFinishSensor(CandyBaseSensor):
 
     @property
     def available(self) -> bool:
-        if not super().available:
-            return False
-        status = cast(WashingMachineStatus, self.coordinator.data)
-        if status.machine_state in (MachineState.RUNNING, MachineState.PAUSED):
-            return (status.remaining_minutes or 0) > 0
-        if status.machine_state in (
-            MachineState.IDLE,
-            MachineState.DELAYED_START_SELECTION,
-            MachineState.DELAYED_START_PROGRAMMED,
-        ):
-            return self._estimated_duration_minutes() is not None
-        return False
+        return super().available and self.native_value is not None
 
     @property
     def native_value(self) -> dt.datetime | None:
@@ -1790,6 +1792,16 @@ class CandyWashScheduledFinishSensor(CandyBaseSensor):
             if remaining <= 0:
                 return None
             return dt_util.now() + dt.timedelta(minutes=remaining)
+        if (
+            status.machine_state == MachineState.DELAYED_START_PROGRAMMED
+            and _is_verified_cbdo_washer(self.config_entry)
+        ):
+            coordinator = cast(CandyDataUpdateCoordinator, self.coordinator)
+            start = coordinator.wash_scheduled_start
+            duration = status.remaining_minutes
+            if start is not None and duration > 0:
+                return start + dt.timedelta(minutes=duration)
+            return None
         if status.machine_state in (
             MachineState.IDLE,
             MachineState.DELAYED_START_SELECTION,

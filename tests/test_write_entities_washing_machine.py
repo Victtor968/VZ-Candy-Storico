@@ -62,6 +62,7 @@ from custom_components.candy.const import (
     PROGRAM_TYPE_DRYING,
     PROGRAM_TYPE_WASH_AND_DRY,
     PROGRAM_TYPE_WASHING,
+    UNIQUE_ID_WASH_DELAY,
     UNIQUE_ID_WASH_DELAY_NUMBER,
     UNIQUE_ID_WASH_DETERGENT_AUTODOSE,
     UNIQUE_ID_WASH_DRY_SELECT,
@@ -1276,6 +1277,141 @@ async def test_scheduled_start_shows_offset_timestamp(
     assert state.state not in ("unavailable", "unknown")
     # 60 min delay → scheduled start at 13:00
     assert "2025-01-01T13:00:00" in state.state
+
+
+async def test_cbdo_programmed_delay_anchors_start_and_uses_reported_duration(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
+) -> None:
+    """Keep the original start across polls and reset it after cancellation."""
+    freezer.move_to("2026-12-23T10:46:00+00:00")
+    programmed = json.loads(_IDLE_JSON)
+    programmed["statusLavatrice"].update(
+        MachMd="5", DelVal="2", RemTime="129", DryT="3"
+    )
+    entry = await _init_full_control_custom(
+        hass,
+        aioclient_mock,
+        json.dumps(programmed),
+        {
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+        },
+    )
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data[DATA_KEY_COORDINATOR]
+    client = entry_data[DATA_KEY_CLIENT]
+
+    def assert_schedule(start: str, duration: str, finish: str) -> None:
+        for unique_id, expected in (
+            (UNIQUE_ID_WASH_SCHEDULED_START, start),
+            (UNIQUE_ID_WASH_ESTIMATED_DURATION, duration),
+            (UNIQUE_ID_WASH_SCHEDULED_FINISH, finish),
+        ):
+            state = _state(hass, entry, "sensor", unique_id)
+            assert state is not None
+            assert state.state == expected
+
+    delay = _state(hass, entry, "sensor", UNIQUE_ID_WASH_DELAY)
+    assert delay is not None
+    assert delay.state == "120"
+    assert_schedule("2026-12-23T12:46:00+00:00", "129", "2026-12-23T14:55:00+00:00")
+
+    with patch.object(client, "fetch_raw_status", return_value=programmed):
+        freezer.move_to("2026-12-23T10:47:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert_schedule("2026-12-23T12:46:00+00:00", "129", "2026-12-23T14:55:00+00:00")
+
+    with patch.object(client, "status", side_effect=TimeoutError):
+        freezer.move_to("2026-12-23T11:05:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert not coordinator.status_confirmed
+    assert_schedule("2026-12-23T12:46:00+00:00", "129", "2026-12-23T14:55:00+00:00")
+
+    countdown = copy.deepcopy(programmed)
+    countdown["statusLavatrice"].update(DelVal="1", RemTime="131")
+    with patch.object(client, "fetch_raw_status", return_value=countdown):
+        freezer.move_to("2026-12-23T11:50:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert_schedule("2026-12-23T12:46:00+00:00", "131", "2026-12-23T14:57:00+00:00")
+
+    with patch.object(client, "fetch_raw_status", return_value=json.loads(_IDLE_JSON)):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    start = _state(hass, entry, "sensor", UNIQUE_ID_WASH_SCHEDULED_START)
+    assert start is not None
+    assert start.state == "unavailable"
+
+    with patch.object(client, "fetch_raw_status", return_value=programmed):
+        freezer.move_to("2026-12-23T11:52:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert_schedule("2026-12-23T13:52:00+00:00", "129", "2026-12-23T16:01:00+00:00")
+
+
+async def test_cbdo_programmed_delay_waits_for_reported_delay_and_duration(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
+) -> None:
+    """Use only the firmware timetable after confirmation, even with a local selection."""
+    freezer.move_to("2026-12-23T10:46:00+00:00")
+    entry = await _init_full_control_custom(
+        hass,
+        aioclient_mock,
+        _IDLE_JSON,
+        {
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+        },
+    )
+    delay_entity_id = er.async_get(hass).async_get_entity_id(
+        "number", DOMAIN, UNIQUE_ID_WASH_DELAY_NUMBER.format(entry.entry_id)
+    )
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": delay_entity_id, "value": 60},
+        blocking=True,
+    )
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data[DATA_KEY_COORDINATOR]
+    client = entry_data[DATA_KEY_CLIENT]
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    preview = _state(hass, entry, "sensor", UNIQUE_ID_WASH_SCHEDULED_START)
+    assert preview is not None
+    assert preview.state == "2026-12-23T11:46:00+00:00"
+
+    programmed = json.loads(_IDLE_JSON)
+    programmed["statusLavatrice"].update(MachMd="5", DelVal="0", RemTime="0")
+    with patch.object(client, "fetch_raw_status", return_value=programmed):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    for unique_id, expected in (
+        (UNIQUE_ID_WASH_SCHEDULED_START, "unavailable"),
+        (UNIQUE_ID_WASH_ESTIMATED_DURATION, "unknown"),
+        (UNIQUE_ID_WASH_SCHEDULED_FINISH, "unavailable"),
+    ):
+        state = _state(hass, entry, "sensor", unique_id)
+        assert state is not None
+        assert state.state == expected
+
+    programmed["statusLavatrice"].update(DelVal="2", RemTime="129")
+    with patch.object(client, "fetch_raw_status", return_value=programmed):
+        freezer.move_to("2026-12-23T10:47:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    for unique_id, expected in (
+        (UNIQUE_ID_WASH_SCHEDULED_START, "2026-12-23T12:47:00+00:00"),
+        (UNIQUE_ID_WASH_ESTIMATED_DURATION, "129"),
+        (UNIQUE_ID_WASH_SCHEDULED_FINISH, "2026-12-23T14:56:00+00:00"),
+    ):
+        state = _state(hass, entry, "sensor", unique_id)
+        assert state is not None
+        assert state.state == expected
 
 
 async def test_scheduled_finish_running(

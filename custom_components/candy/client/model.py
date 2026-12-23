@@ -136,7 +136,7 @@ class WashingMachineStatus:
     fill_percent: int | None  # 0...100
     # Extended fields
     error: int | None  # Err — 0 means no error
-    delay_value: int | None  # DelVal — delay start value in minutes
+    delay_value: int | None  # DelVal converted to minutes
     ntc_water: int | None  # NtcW — water NTC sensor (raw ADC)
     ntc_drum: int | None  # NtcD — drum NTC sensor (raw ADC)
     motor_speed_freq: int | None  # APSfreq — motor frequency
@@ -162,7 +162,17 @@ class WashingMachineStatus:
     extra_dose_active: bool | None
 
     @classmethod
-    def from_json(cls, json, *, remaining_time_in_minutes: bool = False):
+    def from_json(
+        cls,
+        json,
+        *,
+        remaining_time_in_minutes: bool = False,
+        delay_in_hours: bool = False,
+    ):
+        delay = int(json["DelVal"]) if "DelVal" in json else None
+        if delay is not None and delay_in_hours:
+            delay *= 60
+
         return cls(
             machine_state=MachineState.from_code(int(json["MachMd"])),
             program_state=WashProgramState.from_code(int(json["PrPh"])),
@@ -178,7 +188,7 @@ class WashingMachineStatus:
             remote_control=json["WiFiStatus"] == "1",
             fill_percent=int(json["FillR"]) if "FillR" in json else None,
             error=int(json["Err"]) if "Err" in json else None,
-            delay_value=int(json["DelVal"]) if "DelVal" in json else None,
+            delay_value=delay,
             ntc_water=int(json["NtcW"]) if "NtcW" in json else None,
             ntc_drum=int(json["NtcD"]) if "NtcD" in json else None,
             motor_speed_freq=int(json["APSfreq"]) if "APSfreq" in json else None,
