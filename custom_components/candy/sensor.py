@@ -19,10 +19,9 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -407,6 +406,28 @@ class CandyBaseSensor(CoordinatorEntity, SensorEntity):
         super().__init__(coordinator)
         self.config_entry = config_entry
         self.config_id = config_entry.entry_id
+
+    def _track_dependency(self, domain: str, unique_id: str) -> None:
+        """Watch a control that can be registered or renamed after this sensor."""
+        registry = er.async_get(self.hass)
+        prefix = f"{domain}."
+
+        @callback
+        def matches_dependency(data: EventStateChangedData) -> bool:
+            entity_id = data["entity_id"]
+            return entity_id.startswith(
+                prefix
+            ) and entity_id == registry.async_get_entity_id(domain, DOMAIN, unique_id)
+
+        @callback
+        def refresh_sensor(_event: Event[EventStateChangedData]) -> None:
+            self.async_write_ha_state()
+
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, refresh_sensor, event_filter=matches_dependency
+            )
+        )
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -1665,18 +1686,9 @@ class CandyWashScheduledStartSensor(CandyBaseSensor):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        registry = er.async_get(self.hass)
-        eid = registry.async_get_entity_id(
-            "number", DOMAIN, UNIQUE_ID_WASH_DELAY_NUMBER.format(self.config_id)
+        self._track_dependency(
+            "number", UNIQUE_ID_WASH_DELAY_NUMBER.format(self.config_id)
         )
-        if eid:
-            self.async_on_remove(
-                async_track_state_change_event(self.hass, [eid], self._on_dep_changed)
-            )
-
-    @callback
-    def _on_dep_changed(self, event) -> None:
-        self.async_write_ha_state()
 
     @property
     def available(self) -> bool:
@@ -1877,20 +1889,9 @@ class _CandyWashProgramAttributeSensor(CandyBaseSensor):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        registry = er.async_get(self.hass)
-        eid = registry.async_get_entity_id(
-            "select", DOMAIN, UNIQUE_ID_WASH_PROGRAM_SELECT.format(self.config_id)
+        self._track_dependency(
+            "select", UNIQUE_ID_WASH_PROGRAM_SELECT.format(self.config_id)
         )
-        if eid:
-            self.async_on_remove(
-                async_track_state_change_event(
-                    self.hass, [eid], self._on_program_changed
-                )
-            )
-
-    @callback
-    def _on_program_changed(self, event) -> None:
-        self.async_write_ha_state()
 
     def device_name(self) -> str:
         return wash_device_name(self.config_entry)

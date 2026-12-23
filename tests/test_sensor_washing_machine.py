@@ -1,10 +1,12 @@
+import asyncio
 import datetime as dt
 import json
+from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorExtraStoredData
-from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
-from homeassistant.core import HomeAssistant, State
+from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, EVENT_STATE_CHANGED
+from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import (
     area_registry,
     device_registry,
@@ -24,6 +26,8 @@ from custom_components.candy import (
     CONF_KEY_USE_ENCRYPTION,
     SCAN_INTERVAL_ACTIVE,
     SCAN_INTERVAL_RESTING,
+    number as candy_number,
+    select as candy_select,
 )
 from custom_components.candy.client.model import (
     DownloadableProgram,
@@ -53,11 +57,15 @@ from custom_components.candy.const import (
     DATA_KEY_STATS_COORDINATOR,
     DOMAIN,
     MODE_FULL_CONTROL,
+    UNIQUE_ID_WASH_CYCLE_CAPACITY,
+    UNIQUE_ID_WASH_DELAY_NUMBER,
     UNIQUE_ID_WASH_DETERGENT_CYCLES,
     UNIQUE_ID_WASH_DRY_TOTAL_CYCLES,
     UNIQUE_ID_WASH_LIQUID_DETERGENT,
     UNIQUE_ID_WASH_POWDER_DETERGENT,
+    UNIQUE_ID_WASH_PROGRAM_SELECT,
     UNIQUE_ID_WASH_PURCHASE_DATE,
+    UNIQUE_ID_WASH_SCHEDULED_START,
     UNIQUE_ID_WASH_SOFTENER_CYCLES,
     UNIQUE_ID_WASHER_DRYER,
     UNIQUE_ID_WASHING_MACHINE,
@@ -1070,6 +1078,12 @@ _PROGRAM_WITH_DOSE = [
                         "validation": "4",
                     }
                 },
+                {
+                    "command_parameter": {
+                        "name": "max_cycle_capacity",
+                        "validation": "8",
+                    }
+                },
             ],
         }
     }
@@ -1123,6 +1137,138 @@ async def test_detergent_sensors_present_with_dose_data(
         _detergent_entity_id(hass, entry.entry_id, UNIQUE_ID_WASH_POWDER_DETERGENT)
         is not None
     )
+
+
+def _register_platform_after_sensors(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: ModuleType,
+    *sensor_unique_ids: str,
+) -> None:
+    """Wait for the real sensors' first states before loading the dependent platform."""
+    registry = er.async_get(hass)
+    remaining = set(sensor_unique_ids)
+    sensors_added = asyncio.Event()
+    setup_platform = platform.async_setup_entry
+
+    @callback
+    def on_state_changed(event):
+        state = event.data["new_state"]
+        if state is None:
+            return
+        entry = registry.async_get(state.entity_id)
+        if entry is not None:
+            for unique_id in sensor_unique_ids:
+                if unique_id.format(entry.config_entry_id) == entry.unique_id:
+                    remaining.discard(unique_id)
+        if not remaining:
+            sensors_added.set()
+
+    unsubscribe = hass.bus.async_listen(EVENT_STATE_CHANGED, on_state_changed)
+
+    async def setup_after_sensors(*args):
+        try:
+            async with asyncio.timeout(10):
+                await sensors_added.wait()
+        finally:
+            unsubscribe()
+        await setup_platform(*args)
+
+    monkeypatch.setattr(platform, "async_setup_entry", setup_after_sensors)
+
+
+async def test_delay_preview_updates_when_number_registers_after_sensor(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, monkeypatch, freezer
+) -> None:
+    """Changing the local delay refreshes the preview before the next device poll."""
+    freezer.move_to("2026-12-23T12:00:00+00:00")
+    _register_platform_after_sensors(
+        hass, monkeypatch, candy_number, UNIQUE_ID_WASH_SCHEDULED_START
+    )
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        load_fixture("washing_machine/idle.json"),
+        statistics_response=load_fixture("washing_machine/statistics.json"),
+        extra_config_data={
+            CONF_KEY_MODE: MODE_FULL_CONTROL,
+            CONF_KEY_PROGRAMS: _TEST_PROGRAMS,
+        },
+    )
+    registry = er.async_get(hass)
+    start_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, UNIQUE_ID_WASH_SCHEDULED_START.format(entry.entry_id)
+    )
+    delay_id = registry.async_get_entity_id(
+        "number", DOMAIN, UNIQUE_ID_WASH_DELAY_NUMBER.format(entry.entry_id)
+    )
+    assert start_id is not None and delay_id is not None
+    assert hass.states.get(start_id).state == "unavailable"
+    calls = len(aioclient_mock.mock_calls)
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": delay_id, "value": 120}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    assert float(hass.states.get(delay_id).state) == 120
+    assert hass.states.get(start_id).state == "2026-12-23T14:00:00+00:00"
+    assert len(aioclient_mock.mock_calls) == calls
+
+
+@pytest.mark.parametrize("rename_select", [False, True], ids=["original", "renamed"])
+async def test_program_recommendations_update_when_select_registers_after_sensors(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, monkeypatch, rename_select
+) -> None:
+    """Changing the program updates both dose recommendations and capacity without a poll."""
+    recommendations = {
+        UNIQUE_ID_WASH_LIQUID_DETERGENT: "4/4",
+        UNIQUE_ID_WASH_POWDER_DETERGENT: "4/4",
+        UNIQUE_ID_WASH_CYCLE_CAPACITY: "8",
+    }
+    _register_platform_after_sensors(hass, monkeypatch, candy_select, *recommendations)
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        load_fixture("washing_machine/idle.json"),
+        statistics_response=load_fixture("washing_machine/statistics.json"),
+        extra_config_data={
+            CONF_KEY_MODE: MODE_FULL_CONTROL,
+            CONF_KEY_PROGRAMS: [*_PROGRAM_NO_DOSE, *_PROGRAM_WITH_DOSE],
+        },
+    )
+    registry = er.async_get(hass)
+    select_id = registry.async_get_entity_id(
+        "select", DOMAIN, UNIQUE_ID_WASH_PROGRAM_SELECT.format(entry.entry_id)
+    )
+    assert select_id is not None
+    if rename_select:
+        select_id = registry.async_update_entity(
+            select_id, new_entity_id="select.wash_program_renamed"
+        ).entity_id
+        await hass.async_block_till_done()
+    assert hass.states.get(select_id).state == "Rapid 14 Min."
+    calls = len(aioclient_mock.mock_calls)
+    states = {}
+    for template, value in recommendations.items():
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, template.format(entry.entry_id)
+        )
+        assert entity_id is not None
+        assert hass.states.get(entity_id).state == "unknown"
+        states[entity_id] = value
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": select_id, "option": "Whites"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(select_id).state == "Whites"
+    assert {eid: hass.states.get(eid).state for eid in states} == states
+    assert len(aioclient_mock.mock_calls) == calls
 
 
 # ---------------------------------------------------------------------------
