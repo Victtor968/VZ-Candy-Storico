@@ -13,8 +13,7 @@ x-test: &test
     - python
     - -m
     - pytest
-    - -o
-    - addopts=
+    - -q
     - -p
     - no:cacheprovider
     - -ra

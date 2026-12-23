@@ -27,7 +27,8 @@ Ruff formatting, ty and pytest. Each job requires **99.50% line coverage** for
 `custom_components.candy`. Coverage is checked per environment. Both jobs run
 with the checkout mounted read-only and Docker networking disabled. Percentages can differ
 because HA 2025.10.4 exercises the Voluptuous fallback and HA 2026.12.3
-uses Probatio.
+uses Probatio. Pytest loads Home Assistant before third-party plugins so
+Core can initialize its HTTP client. The normal plugin discovery remains enabled.
 
 To run both suites, the static checks, the coverage gates, the ZIP smoke test
 and Hassfest locally, use Docker Compose v2, Git and Python 3:
