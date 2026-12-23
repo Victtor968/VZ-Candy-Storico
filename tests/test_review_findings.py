@@ -168,6 +168,49 @@ async def test_point_2_autodose_requires_fresh_remote_status(
     assert writes[0].query["SetSoft"] == softener
 
 
+@pytest.mark.parametrize(
+    ("missing", "entity_unique_id", "detergent", "softener"),
+    [
+        ("Soft", UNIQUE_ID_WASH_DETERGENT_AUTODOSE, "1", "0"),
+        ("Det", UNIQUE_ID_WASH_SOFTENER_AUTODOSE, "0", "1"),
+    ],
+    ids=["unknown-softener", "unknown-detergent"],
+)
+async def test_point_2_autodose_does_not_enable_an_unreported_channel(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    missing: str,
+    entity_unique_id: str,
+    detergent: str,
+    softener: str,
+) -> None:
+    raw_status = _status(1)
+    raw_status["statusLavatrice"]["Soft"] = "0"
+    del raw_status["statusLavatrice"][missing]
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        json.dumps(raw_status),
+        _INITIAL_STATISTICS,
+        _FULL_CONTROL | {CONF_KEY_INTERFACE_TYPE: "red_devil_axi_ad"},
+    )
+    state = _get_state(hass, "switch", entity_unique_id, entry.entry_id)
+    assert state.state == "off"
+
+    aioclient_mock.get(_WRITE_URL, json={"response": "SUCCESS"})
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": state.entity_id}, blocking=True
+    )
+
+    (write,) = (
+        url
+        for _, url, *_ in aioclient_mock.mock_calls
+        if url.path == "/http-write.json"
+    )
+    assert write.query["SetDet"] == detergent
+    assert write.query["SetSoft"] == softener
+
+
 async def test_point_2_queued_autodose_rechecks_status_before_writing(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
 ) -> None:
@@ -414,7 +457,8 @@ async def test_point_5_no_get_expires_running_state_and_recovers(
         json.dumps(_status(2, remaining=2700)),
         _INITIAL_STATISTICS,
     )
-    coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR]
+    data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = data[DATA_KEY_COORDINATOR]
     initial = _get_state(hass, "sensor", UNIQUE_ID_WASHING_MACHINE, entry.entry_id)
     assert initial.state == "Running"
     assert initial.attributes["remaining_minutes"] == 45
@@ -452,6 +496,34 @@ async def test_point_5_no_get_expires_running_state_and_recovers(
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(_STATUS_URL, json=_status(1))
+    reading = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_statistics():
+        reading.set()
+        await release.wait()
+        return json.loads(_INITIAL_STATISTICS)
+
+    with patch.object(
+        data[DATA_KEY_CLIENT], "fetch_raw_statistics", side_effect=hold_statistics
+    ):
+        task = asyncio.create_task(
+            data[DATA_KEY_STATS_COORDINATOR].async_request_refresh()
+        )
+        try:
+            await asyncio.wait_for(reading.wait(), timeout=5)
+            assert coordinator.statistics_pending
+            await coordinator.async_refresh()
+            assert not coordinator.last_update_success
+            state = _get_state(
+                hass, "sensor", UNIQUE_ID_WASHING_MACHINE, entry.entry_id
+            )
+            assert state.state == STATE_UNAVAILABLE
+            assert not aioclient_mock.mock_calls
+        finally:
+            release.set()
+            await asyncio.wait_for(task, timeout=5)
+
     freezer.tick(coordinator.update_interval + timedelta(seconds=1))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
