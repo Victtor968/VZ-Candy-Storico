@@ -843,14 +843,14 @@ class WashStartButton(CandyWashButtonBase):
             is_hoover = str(brand).lower() == "hoover"
             is_wd = is_washer_dryer(self.config_entry, self._programs)
             device_model = self.config_entry.data.get(CONF_KEY_DEVICE_MODEL, "")
-            # This model accepts the DualTech cupboard (2) and iron (3) codes
-            # in Dry for combined cycles.
+            # Send automatic drying targets (extra, cupboard and iron) in Dry
+            # for combined cycles on this model.
             use_combined_dry_parameter = (
                 interface_type.strip().upper() == "3D_DUAL"
                 and str(device_model).strip().upper() == "CBDO485TWME/1-S"
                 and program_type == PROGRAM_TYPE_WASH_AND_DRY
                 and program.is_wash_and_dry
-                and dry in (2, 3)
+                and dry in (1, 2, 3)
             )
             params = _build_dualtech_start_params(
                 program,
