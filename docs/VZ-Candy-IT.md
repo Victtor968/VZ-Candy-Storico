@@ -18,13 +18,13 @@ La prova hardware è stata eseguita con Home Assistant 2026.12.2. Non equivale a
 ### Correzioni introdotte nel fork
 
 - Interpretazione del registro `RemTime` in minuti per il modello CBDO485TWME/1-S con interfaccia `3D_DUAL`. In sola lettura seleziona il modello esatto nella schermata «Contatori di manutenzione», anche per una voce già configurata. La conversione da secondi resta quella predefinita per gli altri modelli.
-- Disponibilità dei pulsanti di lavaggio subordinata allo stato del coordinatore, alla conferma di una lettura reale, al controllo remoto e all'assenza di una scrittura in corso.
+- La disponibilità dei pulsanti di lavaggio richiede uno stato utilizzabile, il controllo remoto attivo e l'assenza di altri comandi in corso.
 - Il coordinatore distingue una lettura riuscita da uno stato mantenuto in cache in seguito a timeout o errori. La cache non costituisce da sola un'autorizzazione all'invio di un comando.
 - Ricontrollo della disponibilità nel percorso di invio dei comandi dei pulsanti. Queste modifiche non sostituiscono le protezioni fisiche dell'elettrodomestico e non attestano ogni possibile condizione interna.
 
 - Letture riuscite tracciate separatamente dalla cache tramite `last_successful_read` e `telemetry_confirmed`; i comandi di avvio e autodosaggio richiedono una conferma entro 90 secondi. Stop può accodarsi a una lettura delle statistiche o usare l'ultimo stato remoto noto per un massimo di sei minuti. Con risposte persistenti `NO GET`, trascorso il limite la telemetria di stato diventa indisponibile fino alla prima lettura valida.
 - Polling di 20 secondi durante il ciclo per il modello CBDO485TWME/1-S; intervallo ordinario di 60 secondi per gli altri casi, con gestione offline ereditata dall'integrazione.
-- Lettura delle statistiche distinta dall'invio di un comando: il blocco viene rilasciato e i listener notificati anche in caso di errore. Non viene forzata una lettura supplementare: una lettura saltata o un errore invalidano la conferma, il polling normale la ripristina. I pulsanti restano bloccati durante le statistiche.
+- Lettura delle statistiche distinta dall'invio di un comando: il blocco viene rilasciato e i listener notificati anche in caso di errore. Non viene forzata una lettura supplementare: una lettura saltata o un errore invalidano la conferma, il polling normale la ripristina.
 - La risposta esatta `NO GET` è trattata come telemetria temporaneamente indisponibile, non come prova di spegnimento né lettura confermata. Gli errori di connessione dei comandi producono un messaggio Home Assistant; non si inviano automaticamente comandi duplicati.
 - Costruzione di `DeviceInfo` tramite argomenti del costruttore, senza la sintassi da dizionario deprecata in HA 2026.12. Il timestamp della lettura reale è escluso dagli attributi registrati dal Recorder.
 
