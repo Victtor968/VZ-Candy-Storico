@@ -20,6 +20,8 @@ x-test: &test
     - -ra
     - --cov=custom_components.candy
     - --cov-report=term-missing
+    - --cov-precision=2
+    - --cov-fail-under=99.5
 
 services:
   test:
@@ -37,6 +39,25 @@ services:
       dockerfile: docker/Dockerfile
       args:
         PYTHON_VERSION: "3.13.11"
+
+  hassfest:
+    image: ghcr.io/home-assistant/hassfest@sha256:26397c976eabb4f614cb11359c84afab05eb17c53b633a0ef4a891e00c5fdc94
+    platform: linux/amd64
+    network_mode: none
+    working_dir: /github/workspace
+    volumes:
+      - .:/github/workspace:ro
+
+  hacs:
+    # Published from hacs/integration at 79c9f2a436a03dc38e5ed91defa1b8421bacd396.
+    image: ghcr.io/hacs/action@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
+    platform: linux/amd64
+    network_mode: bridge
+    environment:
+      INPUT_CATEGORY: integration
+      GITHUB_WORKSPACE: /github/workspace
+    volumes:
+      - .:/github/workspace:ro
 
   runtime:
     image: ghcr.io/home-assistant/home-assistant:2026.12.3@sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae

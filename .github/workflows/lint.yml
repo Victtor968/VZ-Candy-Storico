@@ -31,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: "Hassfest validation"
-        uses: home-assistant/actions/hassfest@master
+        run: docker compose run --rm --no-deps -T hassfest
 
   marketplace:
     name: "Marketplace package validation (HACS action)"
@@ -43,6 +43,10 @@ jobs:
         with:
           persist-credentials: false
       - name: "Validate Marketplace package"
-        uses: "hacs/action@main"
-        with:
-          category: "integration"
+        env:
+          INPUT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          docker compose run --rm --no-deps -T \
+            -e INPUT_GITHUB_TOKEN -e GITHUB_REPOSITORY \
+            -e GITHUB_EVENT_PATH=/github/workflow/event.json \
+            -v "$GITHUB_EVENT_PATH:/github/workflow/event.json:ro" hacs

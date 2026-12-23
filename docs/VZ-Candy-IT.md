@@ -1,6 +1,6 @@
 # VZ-Candy — Guida italiana
 
-> **Stato del progetto: sviluppo e collaudo.** Questa guida riguarda il ramo `develop` e non annuncia una release stabile. La build iniziale deriva da Candy Simply-Fi 1.8.0 (commit `3da115a2`); il collaudo hardware successivo è stato effettuato con la build `e88c73b`. Le correzioni ulteriori sono in verifica sul ramo `develop`.
+> **Stato del progetto: sviluppo e collaudo.** Questa guida riguarda il ramo `develop` e non annuncia una release stabile. Il fork parte da [Candy Simply-Fi 1.8.0](https://github.com/BigMoby/home-assistant-candy/commit/f479b9339a498a2373494f97045b9f4b433a4d41), commit upstream `f479b93`. `3da115a2` è un commit del fork sui comandi con telemetria in cache. Il collaudo hardware successivo è stato effettuato con la build `e88c73b`. Le correzioni ulteriori sono in verifica sul ramo `develop`.
 
 VZ-Candy è un fork indipendente di [bigmoby/home-assistant-candy](https://github.com/bigmoby/home-assistant-candy), per Home Assistant. Conserva la licenza MIT e il dominio `candy`, così da mantenere la compatibilità con le configurazioni esistenti. Non è un prodotto ufficiale Candy, Hoover o Haier.
 
@@ -116,10 +116,10 @@ risposte.
 | Secondo Rapid 14: 30 °C, 800 giri/min, senza asciugatura | Avvio e fine automatica superati |
 | Polling automatico durante il ciclo e residuo decrescente senza refresh manuale | Superato sul secondo ciclo |
 | Fine ciclo `Finished`, fase Fine, residuo 0 min | Superata (con transizione automatica) |
-| Notifica di fine lavaggio | Traccia HA: trigger e servizio eseguiti; ricezione sul dispositivo non confermata |
+| Notifica di fine ciclo | Invio registrato da Home Assistant. Ricezione sull’iPhone confermata dall’utente nelle prove successive Rapid 14 e Scarico e Centrifuga. |
 | Selezione e avvio programma aggiuntivo Sport – Costumi e Bikini | Superato al secondo tentativo; primo tentativo fallito prima della connessione HTTP |
 | Arresto del programma aggiuntivo durante il risciacquo | Superato; stato Idle, fase Arrestato, comandi aggiornati e assorbimento in standby |
-| Regressioni isolate su polling, timeout, statistiche, pulsanti e DeviceInfo (19 prove) | Superate |
+| Regressioni su polling, timeout, statistiche, pulsanti e DeviceInfo | Superate. [Comandi di riproduzione in Docker](#regressioni-riproducibili-in-docker). |
 | Suite GitHub Actions (commit `5aea7bf`, run 16) | Superata: pytest (1601 casi raccolti), Ruff lint e formato, ty, Hassfest |
 | Installazione candidato `5aea7bf` e controllo configurazione | Integrità dei file verificata; `ha core check` superato |
 | Riavvio Home Assistant con `5aea7bf` | Lettura reale ripresa automaticamente e comandi abilitati solo dopo la lettura delle statistiche; osservata nuova risposta firmware `ERROR` |
@@ -134,6 +134,38 @@ risposte.
 
 **CI sul fork:** GitHub Actions è stata abilitata per il ramo `develop`, usando runner standard del repository pubblico, con permessi di lettura e senza caricamenti Codecov. Hassfest e il controllo dei tipi hanno superato il run 4. Pytest ha raccolto 1599 test e rilevato 8 test non superati: 5 contatori di manutenzione e 3 confronti degli attributi di telemetria del sensore. Sono state introdotte una lettura delle statistiche condivisa tra richieste concorrenti e prove esplicite sugli attributi aggiunti; non sono stati rimossi i controlli preesistenti. Ruff ha segnalato anche import e formattazione. Sono stati aggiunti test di recupero basati sulle interrogazioni pianificate, non solo su refresh forzato. Nel run 8 non risultano più segnalazioni sulle prove dei sensori o del recupero programmato, ma restano sette anomalie sui contatori. L'aggiornamento dei contatori di manutenzione è stato separato dal reset in background e attende la conclusione della lettura, mantenendo i test originali di manutenzione e pianificazione. Il [run 16](https://github.com/Victtor968/VZ-Candy/actions/runs/50816333902) sul commit `5aea7bf` ha concluso con successo i controlli Ruff, Ruff Format, ty, pytest (1601 casi raccolti) e Hassfest. Il collaudo hardware successivo ha rilevato una nuova anomalia: dopo il riavvio l'endpoint delle statistiche ha restituito `{"response":"ERROR"}` senza `statusCounters`. La build in sviluppo tratta esclusivamente queste risposte esplicite (`ERROR` o `NO GET`) come errore di lettura recuperabile entro i limiti esistenti, preservando i contatori precedenti e bloccando le scritture fino alla successiva telemetria confermata. Sono stati aggiunti test di regressione per l'errore singolo seguito da risposta valida e per l'errore persistente con dati precedenti. Il [run 18](https://github.com/Victtor968/VZ-Candy/actions/runs/50819029068) ha superato pytest (1603 casi raccolti), Ruff lint, ty e Hassfest; la sola segnalazione del formatter è stata corretta senza alterare i test. Il [run 19](https://github.com/Victtor968/VZ-Candy/actions/runs/50819910116), commit `2694942`, ha superato Ruff lint, Ruff Format, ty, pytest e Hassfest. Il collaudo fisico del candidato aggiornato resta un criterio di rilascio: la perdita del collegamento del browser a Home Assistant non è una dimostrazione di perdita della comunicazione tra Home Assistant e lavatrice. Nessun tag è stato pubblicato.
 
+### Regressioni riproducibili in Docker
+
+Esegui i tre gruppi dalla radice del repository. `test-2025-10-4` usa Home
+Assistant 2025.10.4 e `test` usa Home Assistant 2026.12.3. I comandi selezionano
+i casi della suite attuale.
+
+```sh
+docker compose build test-2025-10-4 test
+
+for service in test-2025-10-4 test; do
+  # Polling, timeout, comandi e registro dispositivi
+  docker compose run --rm --no-deps -T "$service" python -m pytest -p no:cacheprovider \
+    tests/test_coordinator_resilience.py tests/test_command_invariants.py \
+    tests/test_helpers.py tests/test_review_findings.py || exit 1
+
+  # Rifiuto e recupero delle statistiche
+  docker compose run --rm --no-deps -T "$service" python -m pytest -p no:cacheprovider \
+    tests/test_coordinator_resilience.py \
+    -k 'rejected_statistics or legacy_statistics_prepare or statistics_firmware_error' || exit 1
+
+  # Fase comunicata dal firmware e codice di errore
+  docker compose run --rm --no-deps -T "$service" python -m pytest -p no:cacheprovider \
+    tests/test_sensor_washing_machine.py::test_firmware_phase_reliability_is_model_scoped \
+    tests/test_sensor_washing_machine.py::test_undocumented_firmware_error_code_is_preserved || exit 1
+done
+```
+
+Per la suite completa usa `docker compose run --rm --no-deps -T test-2025-10-4`
+e `docker compose run --rm --no-deps -T test`. Ogni ambiente deve raggiungere
+una copertura delle righe di almeno **99,50%** per `custom_components.candy`.
+La release attende entrambi gli esiti sul commit del tag.
+
 ### Collaudo del 21 dicembre 2026 — Home Assistant 2026.12.3
 
 Build installata durante le prove: `2694942`, già verificata dal run 19. Modello `CBDO485TWME/1-S`, interfaccia `3D_DUAL`.
@@ -146,7 +178,7 @@ Build installata durante le prove: `2694942`, già verificata dal run 19. Modell
 | Diagnostica di sola lettura del protocollo legacy (16:11:14–16:11:30) | `http-prepareStatistics.json`: HTTP 200, risposta `ERROR`. Dopo 15 secondi, `http-getStatistics.json`: HTTP 200, risposta `ERROR`. Nessun comando di ciclo inviato. |
 | Plancia, coerenza accessoria | La descrizione di una ricetta aggiuntiva può rimanere associata a un programma standard; lo stato dedotto dall'assorbimento può essere incongruente con 0 W. Da verificare e correggere separatamente. |
 
-Il test dimostra recupero automatico della telemetria sul modello reale, ma **non** disponibilità dei contatori: un'attesa di 15 secondi non ha risolto il rifiuto della preparazione. Il candidato successivo rileva il rifiuto esplicito, limita la procedura al modello verificato, evita di attendere inutilmente dopo `ERROR` e conserva l'eventuale telemetria ancora valida senza modificarne l'ora di lettura. I tentativi di lettura restano limitati e i contatori mancanti restano sconosciuti. Agli altri modelli viene mantenuta la procedura legacy precedente. Sono stati superati 21 test isolati del codice; i nuovi test nativi (risposta in chiaro e cifrata, compatibilità, conservazione della telemetria) devono essere confermati dalla CI prima dell'installazione del candidato e del successivo collaudo fisico.
+Il test dimostra recupero automatico della telemetria sul modello reale, ma **non** disponibilità dei contatori: un'attesa di 15 secondi non ha risolto il rifiuto della preparazione. Il candidato successivo rileva il rifiuto esplicito, limita la procedura al modello verificato, evita di attendere inutilmente dopo `ERROR` e conserva l'eventuale telemetria ancora valida senza modificarne l'ora di lettura. I tentativi di lettura restano limitati e i contatori mancanti restano sconosciuti. Agli altri modelli viene mantenuta la procedura legacy precedente. Le regressioni dedicate verificano il rifiuto della preparazione, la conservazione dei dati confermati e la compatibilità con gli altri modelli. I [comandi di riproduzione](#regressioni-riproducibili-in-docker) usano le selezioni della suite corrente. Il run 24 ha poi verificato la suite completa del candidato.
 
 #### Esito del candidato successivo
 
@@ -154,7 +186,7 @@ Il test dimostra recupero automatico della telemetria sul modello reale, ma **no
 - Installazione del commit verificato su Home Assistant 2026.12.3: manifest SHA-256 confrontati, modificati soltanto `__init__.py` e `client/__init__.py`, backup del codice precedente, `ha core check` riuscito. Riavvio Core alle 16:29:23.
 - Prima lettura reale alle 16:30:28, rifiuto esplicito della preparazione dopo tre tentativi alle 16:30:36.861; nuova lettura reale alle 16:32:00, stato In attesa e avvio disponibile. Non è stato osservato il precedente timeout di 40 secondi in questa prova. Il firmware continua però a non fornire i contatori.
 - Plancia: riga della descrizione del programma aggiuntivo resa condizionale allo stato dello switch NFC. Provata visibilità con switch acceso e assenza con switch spento; ripristinato lo stato iniziale senza avviare un ciclo. La corrispondenza tra singola ricetta selezionata e sua descrizione resta da validare separatamente. In standby il sensore di assorbimento è tornato coerente con 1,4 W.
-- Restano gli avvisi del firmware 255 e della ricetta non associata `NEW_CLOTHES`; da verificare la fase centrifuga, la ricezione della notifica sul telefono e ripetere il ciclo completo con questo candidato. La release non è stata pubblicata.
+- Gli avvisi del firmware 255 e della ricetta non associata `NEW_CLOTHES` erano ancora aperti. Le prove successive documentano la centrifuga fisica, la ricezione della notifica e la conclusione del ciclo. La release non è stata pubblicata.
 
 #### Candidato 1e88139 — regressioni su catalogo e impostazioni dei programmi
 
@@ -201,7 +233,7 @@ La prova è durata 19 min 14 s tra le prime letture confermate di avvio (17:43:
 - Alle 18:39:52 PrPh=5, MachMd=7 (Finished), SpinSp=0 e RemTime=2 grezzo. HA ha correttamente riportato residuo 0 e ciclo terminato, dopo 13 min 32 s dall'avvio confermato. L'utente ha verificato la conclusione fisica e la ricezione della notifica sull'iPhone. Assorbimento tornato allo standby (2,8 W).
 - La preparazione delle statistiche finali è stata esplicitamente rifiutata dal firmware in tre tentativi (ultimo alle 18:40:00). Nessun contatore inventato. Il valore Err=255 si è ripetuto durante un ciclo riuscito, ma il suo significato resta non documentato; non equivale automaticamente a 0.
 - L'utente riferisce che anche l'app Candy del proprio modello non mostra le fasi. Il dato PrPh resta disponibile come dato del firmware, non come certezza sulla fase fisica.
-- Correzione in develop (commit 9713852): attributi firmware_phase_code e physical_phase_reliable=false sul solo modello CBDO485TWME/1-S con interfaccia 3D_DUAL; Err=255 mantiene il dato grezzo con l'attributo firmware_code_interpretation=unknown. Stati nativi e comportamento degli altri modelli invariati. Test di regressione aggiunti nel commit a93f770; 9 casi isolati superati. [Run 34](https://github.com/Victtor968/VZ-Candy/actions/runs/50861342805): 1621 casi pytest raccolti, job Lint, Format and Test e Hassfest conclusi con successo. Il run 35 del verbale è anch'esso verde.
+- Correzione in develop (commit 9713852): attributi firmware_phase_code e physical_phase_reliable=false sul solo modello CBDO485TWME/1-S con interfaccia 3D_DUAL; Err=255 mantiene il dato grezzo con l'attributo firmware_code_interpretation=unknown. Stati nativi e comportamento degli altri modelli invariati. Test di regressione aggiunti nel commit `a93f770`. [Selezione dei test per fase e codice errore](#regressioni-riproducibili-in-docker). [Run 34](https://github.com/Victtor968/VZ-Candy/actions/runs/50861342805): 1621 casi pytest raccolti, job Lint, Format and Test e Hassfest conclusi con successo. Il run 35 del verbale è anch'esso verde.
 - Installato su HA 2026.12.3 il solo sensor.py del commit 9713852, dopo confronto SHA-256 del file originale e del candidato scaricato, backup e controllo ha core check superato. Riavvio Core alle 18:55; telemetria reale alle 18:56:28. Verificati nella UI i nuovi attributi: firmware_phase_code=0 e physical_phase_reliable=false sullo stato Stopped; sul sensore errore stato 255 e firmware_code_interpretation=unknown. Le 34 entità restano presenti. Non è stato avviato un altro ciclo.
 - Marketplace: la registrazione installata punta ancora a ofalvai/home-assistant-candy, versione registrata 0.8.3, benché i file in esecuzione siano il candidato del fork. La finestra Disinstalla mostra che la configurazione Candy è in uso e offre Elimina e disinstalla; è stata annullata senza cancellare nulla. Nessun aggiornamento dal repository originale. Il cambio di proprietario del dominio non è ancora validato.
 - Metadati di distribuzione in develop: commit 4dc8402 (documentazione e tracker del fork), 56dcbb7 (nome Marketplace VZ-Candy (Candy Simply-Fi)); dominio candy, versione e attribuzioni preesistenti invariati. Queste modifiche di metadati non sono ancora installate sul dispositivo. Nessun tag né release pubblicati.

@@ -33,7 +33,14 @@ docker compose run --rm --no-deps -T test-2025-10-4
 docker compose run --rm --no-deps -T test
 ```
 
-The release workflow runs both suites on the tag's commit before packaging it.
+Each service enforces **99.50% line coverage** for `custom_components.candy`.
+The release workflow requires both suites to pass at that threshold on the
+tag's commit before packaging it.
+
+The Hassfest and HACS jobs use the official Docker images pinned by digest in
+`compose.yaml`. Run Hassfest locally with
+`docker compose run --rm --no-deps -T hassfest`. The online HACS job uses GitHub
+repository metadata and a read-only workflow token.
 
 ## Pull requests
 

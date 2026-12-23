@@ -11,6 +11,9 @@ on:
     branches:
       - "main"
 
+permissions:
+  contents: read
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -21,9 +24,11 @@ jobs:
     steps:
       - name: "Checkout the repository"
         uses: "actions/checkout@v5.0.0"
+        with:
+          persist-credentials: false
 
       - name: "Run hassfest validation"
-        uses: "home-assistant/actions/hassfest@master"
+        run: docker compose run --rm --no-deps -T hassfest
 
   hacs:
     name: "HACS Validation"
@@ -31,8 +36,14 @@ jobs:
     steps:
       - name: "Checkout the repository"
         uses: "actions/checkout@v5.0.0"
+        with:
+          persist-credentials: false
 
       - name: "Run HACS validation"
-        uses: "hacs/action@main"
-        with:
-          category: "integration"
+        env:
+          INPUT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          docker compose run --rm --no-deps -T \
+            -e INPUT_GITHUB_TOKEN -e GITHUB_REPOSITORY \
+            -e GITHUB_EVENT_PATH=/github/workflow/event.json \
+            -v "$GITHUB_EVENT_PATH:/github/workflow/event.json:ro" hacs
