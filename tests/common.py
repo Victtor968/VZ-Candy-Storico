@@ -1,5 +1,6 @@
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.candy import CONF_KEY_USE_ENCRYPTION, DOMAIN
@@ -13,6 +14,26 @@ TEST_ENCRYPTED_HEX_RESPONSE = """
 TEST_UNENCRYPTED_HEX_RESPONSE = """
 7B0D0A0922737461747573466F726E6F223A7B0D0A090922537461746F57694669223A2230222C0D0A090922436F646963654572726F7265223A224530222C0D0A0909225265636970654964223A2230222C0D0A09092252656369706553746570223A2230222C0D0A090922537461727453746F70223A2230222C0D0A0909225061757361223A2230222C0D0A0909225369637572657A7A6142616D62696E69223A2230222C0D0A09092253656C6574746F7265223A2230222C0D0A09092250726F6772616D223A2230222C0D0A09092254656D70536574223A2230222C0D0A09092254656D7052656164223A22323130222C0D0A09092254656D705365745261676769756E7461223A2230222C0D0A09092244656C61795374617274223A2230222C0D0A09092252656D61696E696E6754696D6550726F6772223A223635353335222C0D0A0909226F7261223A223135222C0D0A0909226D696E223A223232222C0D0A090922736563223A223138222C0D0A0909224657766572223A2230303141222C0D0A0909227473223A2230220D0A097D0D0A7D
 """
+
+
+def device_properties(info):
+    """Read the fields from either Home Assistant DeviceInfo representation."""
+    return info if isinstance(info, dict) else info.as_dict()
+
+
+def device_for_entry(
+    registry: dr.DeviceRegistry, entry_id: str
+) -> dr.DeviceEntry | None:
+    """Find the Candy device registered to the given config entry."""
+    identifier = (DOMAIN, entry_id)
+    get_by_identifier = getattr(registry, "async_get_device_by_identifier", None)
+    if get_by_identifier is not None:
+        return get_by_identifier(identifier, entry_id)
+
+    device = registry.async_get_device(identifiers={identifier})
+    if device is not None and entry_id in device.config_entries:
+        return device
+    return None
 
 
 async def init_integration(

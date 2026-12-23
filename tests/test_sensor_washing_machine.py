@@ -81,7 +81,7 @@ from custom_components.candy.sensor import (
     async_setup_entry,
 )
 
-from .common import TEST_IP, init_integration
+from .common import TEST_IP, device_for_entry, device_properties, init_integration
 
 
 async def test_main_sensor_idle(
@@ -1204,9 +1204,7 @@ async def test_washer_dryer_sensor_setup(
     )
 
     dev_reg = device_registry.async_get(hass)
-    device = dev_reg.async_get_device_by_identifier(
-        (DOMAIN, entry.entry_id), entry.entry_id
-    )
+    device = device_for_entry(dev_reg, entry.entry_id)
     assert device is not None
     assert device.name == "Washer dryer"
     assert device.manufacturer == "Hoover"
@@ -1298,9 +1296,7 @@ async def test_washer_dryer_sensor_not_created_for_washing_machine(
     )
 
     dev_reg = device_registry.async_get(hass)
-    device = dev_reg.async_get_device_by_identifier(
-        (DOMAIN, entry.entry_id), entry.entry_id
-    )
+    device = device_for_entry(dev_reg, entry.entry_id)
     assert device is not None
     assert device.name == "Washing machine"
     assert device.manufacturer == "Candy"
@@ -1575,10 +1571,10 @@ def test_candy_base_sensor_device_info_and_abstractmethods() -> None:
         },
     )
     sensor = CandyWashingMachineSensor(MagicMock(), entry)
-    info = sensor.device_info
-    assert info.connections == {(dr.CONNECTION_NETWORK_MAC, "AA:BB:CC:DD:EE:FF")}
-    assert info.model == "ModelX"
-    assert info.serial_number == "SN12345"
+    info = device_properties(sensor.device_info)
+    assert info["connections"] == {(dr.CONNECTION_NETWORK_MAC, "AA:BB:CC:DD:EE:FF")}
+    assert info["model"] == "ModelX"
+    assert info["serial_number"] == "SN12345"
 
     assert CandyBaseSensor.device_name(sensor) is None
     assert CandyBaseSensor.suggested_area(sensor) is None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow
@@ -18,7 +19,10 @@ from .config_flow import CLOUD_SCHEMA, _language_schema, apply_cloud_appliance_d
 from .const import CONF_KEY_PROGRAM_LANGUAGE, DOMAIN, LEGACY_DISHWASHER_CONTROL_ENTITIES
 
 if TYPE_CHECKING:
-    from homeassistant.components.repairs import RepairsFlowResult
+    if sys.version_info >= (3, 14):
+        from homeassistant.components.repairs import RepairsFlowResult
+    else:
+        from homeassistant.data_entry_flow import FlowResult as RepairsFlowResult
 
 _LOGGER = logging.getLogger(__name__)
 

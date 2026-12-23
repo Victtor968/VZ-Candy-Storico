@@ -1,0 +1,75 @@
+name: "Home Assistant test matrix"
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  test:
+    name: "Home Assistant ${{ matrix.home_assistant }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - home_assistant: "2025.10.4"
+            service: test-2025-10-4
+            python: "3.13"
+          - home_assistant: "2026.12.3"
+            service: test
+            python: "3.14"
+    env:
+      TEST_SERVICE: ${{ matrix.service }}
+      EXPECTED_HOME_ASSISTANT: ${{ matrix.home_assistant }}
+      EXPECTED_PYTHON: ${{ matrix.python }}
+    steps:
+      - name: Checkout the workflow commit
+        uses: actions/checkout@v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Build and verify the test environment
+        id: prepare
+        run: |
+          docker compose build "$TEST_SERVICE"
+          docker compose run --rm --no-deps -T \
+            -e EXPECTED_HOME_ASSISTANT -e EXPECTED_PYTHON "$TEST_SERVICE" python - <<'PY'
+          import os
+          import platform
+          import sys
+          from importlib.metadata import version
+
+          expected = os.environ["EXPECTED_HOME_ASSISTANT"]
+          actual = version("homeassistant")
+          if actual != expected:
+              raise SystemExit(f"Expected Home Assistant {expected}, found {actual}")
+          python = f"{sys.version_info.major}.{sys.version_info.minor}"
+          if python != os.environ["EXPECTED_PYTHON"]:
+              raise SystemExit(f"Expected Python {os.environ['EXPECTED_PYTHON']}, found {python}")
+          print(f"Python {platform.python_version()}, Home Assistant {actual}")
+          PY
+
+      - name: Run Ruff Check
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        run: docker compose run --rm --no-deps -T "$TEST_SERVICE" python -m ruff check .
+
+      - name: Run Ruff Format Check
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        run: docker compose run --rm --no-deps -T "$TEST_SERVICE" python -m ruff format --check .
+
+      - name: Run ty
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        run: |
+          docker compose run --rm --no-deps -T "$TEST_SERVICE" \
+            ty check --python /usr/local --python-version "$EXPECTED_PYTHON"
+
+      - name: Run pytest
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        run: docker compose run --rm --no-deps -T "$TEST_SERVICE"

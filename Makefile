@@ -27,7 +27,7 @@ lint-ruff: ## Run ruff linting
 
 lint-ty: ## Run ty type checking
 	@echo "🔍 Running ty type checking..."
-	@bash -c "source venv/bin/activate && ty check"
+	@bash -c "source venv/bin/activate && ./scripts/ty-check"
 
 format: ## Format code
 	@echo "✨ Formatting code..."

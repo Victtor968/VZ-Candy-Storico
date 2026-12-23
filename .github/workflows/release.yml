@@ -9,37 +9,45 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  test:
+    uses: ./.github/workflows/test-matrix.yml
+    permissions:
+      contents: read
+
   release:
     name: "Attach Release Assets"
+    needs: test
     runs-on: "ubuntu-latest"
     permissions:
       contents: write
 
     steps:
-      - name: "Checkout the repository"
+      - name: "Checkout the tested commit"
         uses: "actions/checkout@v5.0.0"
-
-      - name: "Get version from tag"
-        id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: "Verify manifest version matches tag"
+        id: version
         run: |
           MANIFEST_VERSION=$(python -c "import json; print(json.load(open('custom_components/candy/manifest.json'))['version'])")
-          TAG_VERSION=${{ steps.version.outputs.version }}
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
           echo "manifest: $MANIFEST_VERSION  tag: $TAG_VERSION"
           if [ "$MANIFEST_VERSION" != "$TAG_VERSION" ]; then
             echo "❌ Version mismatch: manifest.json has $MANIFEST_VERSION but tag is $TAG_VERSION"
             exit 1
           fi
           echo "✅ Versions match: $MANIFEST_VERSION"
+          echo "version=$MANIFEST_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: "Create release zip"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           cd custom_components
-          zip -r ../candy-${{ steps.version.outputs.version }}.zip candy/
-          cd ..
-          echo "Created candy-${{ steps.version.outputs.version }}.zip"
+          zip -r "../candy-$VERSION.zip" candy/
+          echo "Created candy-$VERSION.zip"
 
       - name: "Upload Release Assets"
         uses: "softprops/action-gh-release@v2"

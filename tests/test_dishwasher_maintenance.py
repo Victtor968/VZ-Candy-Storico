@@ -37,7 +37,7 @@ from custom_components.candy.const import (
 )
 from custom_components.candy.device_trigger import async_get_triggers
 
-from .common import TEST_IP, init_integration
+from .common import TEST_IP, device_for_entry, init_integration
 
 _READY_FIXTURE = "dishwasher/remote_ready.json"
 _LEGACY_FIXTURE = "dishwasher/idle.json"
@@ -358,9 +358,7 @@ async def test_dishwasher_device_triggers(
     )
 
     dev_reg = dr.async_get(hass)
-    device = dev_reg.async_get_device_by_identifier(
-        (DOMAIN, modern_entry.entry_id), modern_entry.entry_id
-    )
+    device = device_for_entry(dev_reg, modern_entry.entry_id)
     assert device is not None
 
     triggers = await async_get_triggers(hass, device.id)

@@ -23,6 +23,18 @@ make test   # all tests
 
 All checks must pass. If you add a feature or fix a bug, please add or update the tests.
 
+To run the Home Assistant versions checked by CI, use the isolated Docker
+services. `test-2025-10-4` uses Python 3.13.11 and `test` uses Home Assistant
+2026.12.3 with Python 3.14.10.
+
+```bash
+docker compose build test-2025-10-4 test
+docker compose run --rm --no-deps -T test-2025-10-4
+docker compose run --rm --no-deps -T test
+```
+
+The release workflow runs both suites on the tag's commit before packaging it.
+
 ## Pull requests
 
 - Keep each pull request small and about one thing.
