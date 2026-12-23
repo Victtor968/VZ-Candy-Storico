@@ -56,7 +56,6 @@ from .const import (
     CONF_KEY_CHECKUP_ENABLED,
     CONF_KEY_CHECKUP_LAST_DATE,
     CONF_KEY_CHECKUP_LAST_RESULT,
-    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_DOWNLOADABLE_PROGRAMS,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_MAINTENANCE_ENABLED,
@@ -175,6 +174,7 @@ from .helpers import (
     get_dishwasher_error_notification_strings,
     get_dryer_error_notification_strings,
     is_dishwasher_digit_or_smooth_interface,
+    is_verified_cbdo_washer,
     is_washer_dryer,
     resolve_dishwasher_program_description,
     resolve_dishwasher_program_name,
@@ -609,16 +609,6 @@ class CandyWashProgramSensor(CandyBaseSensor):
         return "mdi:washing-machine"
 
 
-def _is_verified_cbdo_washer(config_entry: ConfigEntry) -> bool:
-    """Identify the exact washer-dryer with verified firmware limitations."""
-    data = config_entry.data
-    return (
-        str(data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper() == "3D_DUAL"
-        and str(data.get(CONF_KEY_DEVICE_MODEL) or "").strip().upper()
-        == "CBDO485TWME/1-S"
-    )
-
-
 class CandyWashCycleStatusSensor(CandyBaseSensor):
     _attr_translation_key = "wash_cycle_status"
 
@@ -639,7 +629,7 @@ class CandyWashCycleStatusSensor(CandyBaseSensor):
 
     @property
     def extra_state_attributes(self) -> Mapping[str, Any]:
-        if not _is_verified_cbdo_washer(self.config_entry):
+        if not is_verified_cbdo_washer(self.config_entry):
             return {}
         status = cast(WashingMachineStatus | None, self.coordinator.data)
         if status is None:
@@ -818,7 +808,7 @@ class CandyWashErrorSensor(CandyBaseSensor, RestoreSensor):
 
     @property
     def extra_state_attributes(self) -> Mapping[str, Any]:
-        if _is_verified_cbdo_washer(self.config_entry) and self.native_value == 255:
+        if is_verified_cbdo_washer(self.config_entry) and self.native_value == 255:
             # Observed in normal cycles, but the vendor meaning is undocumented.
             # Preserve the raw numeric code; never treat it as a cleared fault.
             return {"firmware_code_interpretation": "unknown"}
@@ -1192,7 +1182,7 @@ class CandyWashTotalCyclesSensor(CandyBaseSensor, RestoreSensor):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         if (
-            _is_verified_cbdo_washer(self.config_entry)
+            is_verified_cbdo_washer(self.config_entry)
             and getattr(self.coordinator, "statistics_prepare_rejected", False) is True
         ):
             return {
@@ -1263,7 +1253,7 @@ class CandyWashTotalDryingCyclesSensor(CandyBaseSensor, RestoreSensor):
                 synthetic_cycles=stats.drying_synthetic_cycles,
             )
         if (
-            _is_verified_cbdo_washer(self.config_entry)
+            is_verified_cbdo_washer(self.config_entry)
             and getattr(self.coordinator, "statistics_prepare_rejected", False) is True
         ):
             attrs["statistics_status"] = (
@@ -1479,7 +1469,7 @@ class CandyWashEstimatedDurationSensor(CandyBaseSensor):
 
     @property
     def native_value(self) -> StateType:
-        if _is_verified_cbdo_washer(self.config_entry):
+        if is_verified_cbdo_washer(self.config_entry):
             status = cast(WashingMachineStatus, self.coordinator.data)
             if status.machine_state == MachineState.DELAYED_START_PROGRAMMED:
                 return (
@@ -1703,7 +1693,7 @@ class CandyWashScheduledStartSensor(CandyBaseSensor):
 
     @property
     def native_value(self) -> dt.datetime | None:
-        if _is_verified_cbdo_washer(self.config_entry):
+        if is_verified_cbdo_washer(self.config_entry):
             coordinator = cast(CandyDataUpdateCoordinator, self.coordinator)
             if coordinator.data.machine_state == MachineState.DELAYED_START_PROGRAMMED:
                 return coordinator.wash_scheduled_start
@@ -1794,7 +1784,7 @@ class CandyWashScheduledFinishSensor(CandyBaseSensor):
             return dt_util.now() + dt.timedelta(minutes=remaining)
         if (
             status.machine_state == MachineState.DELAYED_START_PROGRAMMED
-            and _is_verified_cbdo_washer(self.config_entry)
+            and is_verified_cbdo_washer(self.config_entry)
         ):
             coordinator = cast(CandyDataUpdateCoordinator, self.coordinator)
             start = coordinator.wash_scheduled_start

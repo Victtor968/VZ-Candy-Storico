@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 import pytest
@@ -547,6 +548,7 @@ async def test_autodose_switches_detergent_and_softener(
         entry_id="autodose_entry",
         data={CONF_KEY_MODE: MODE_FULL_CONTROL},
     )
+    mock_client.delay_in_hours = False
     coord = CandyDataUpdateCoordinator(
         hass,
         logging.getLogger(__name__),
@@ -583,6 +585,7 @@ async def test_autodose_switches_detergent_and_softener(
     coord.data = replace(
         _BASE_WM_STATUS, detergent_on=1, softener_on=1, remote_control=True
     )
+    coord.confirm_status_read(coord.data)
     coord.sync_autodose_state(coord.data)
     await det_switch.async_turn_off()
     mock_client.set_autodose.assert_called_with(False, True)
@@ -610,28 +613,18 @@ async def test_autodose_switches_detergent_and_softener(
     await soft_switch.async_turn_off()
     mock_client.set_autodose.assert_called_with(True, False)
 
-    # Edge cases: status is None during turn_on / turn_off
+    # A missing status blocks all four commands before any optimistic update.
     coord.data = None
-    coord._desired_detergent = None
-    coord._desired_softener = None
     mock_client.set_autodose.reset_mock()
-    await det_switch.async_turn_on()
-    mock_client.set_autodose.assert_called_with(True, False)
-
-    coord._desired_softener = None
-    mock_client.set_autodose.reset_mock()
-    await det_switch.async_turn_off()
-    mock_client.set_autodose.assert_called_with(False, False)
-
-    coord._desired_detergent = None
-    mock_client.set_autodose.reset_mock()
-    await soft_switch.async_turn_on()
-    mock_client.set_autodose.assert_called_with(False, True)
-
-    coord._desired_detergent = None
-    mock_client.set_autodose.reset_mock()
-    await soft_switch.async_turn_off()
-    mock_client.set_autodose.assert_called_with(False, False)
+    for change in (
+        det_switch.async_turn_on,
+        det_switch.async_turn_off,
+        soft_switch.async_turn_on,
+        soft_switch.async_turn_off,
+    ):
+        with pytest.raises(HomeAssistantError, match="Autodose is unavailable"):
+            await change()
+    mock_client.set_autodose.assert_not_awaited()
 
     # Test resolve target from coordinator data when desired is None
     coord.data = replace(_BASE_WM_STATUS, detergent_on=1, softener_on=1)

@@ -133,6 +133,7 @@ from .const import (
     UNIQUE_ID_WASH_TEMP_SELECT,
     WASH_OPTIONS,
 )
+from .coordinator import STATUS_CACHE_MAX_AGE
 from .helpers import (
     command_settling_delay,
     dishwasher_device_info,
@@ -514,10 +515,15 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
     def available(self) -> bool:
         return (
             super().available
-            and getattr(self.coordinator, "status_fresh", False)
+            and remote_control_enabled(self.coordinator.data)
+            and self._command_ready()
+        )
+
+    def _command_ready(self) -> bool:
+        return bool(
+            getattr(self.coordinator, "status_fresh", False)
             and self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
             == 0
-            and remote_control_enabled(self.coordinator.data)
         )
 
     async def _send_command_and_refresh(
@@ -1075,6 +1081,20 @@ class WashStopButton(CandyWashButtonBase):
             return False
         status = cast(WashingMachineStatus, self.coordinator.data)
         return status.machine_state not in {MachineState.IDLE, MachineState.OFF}
+
+    def _command_ready(self) -> bool:
+        # Stop may queue behind a statistics read on the client lock. A different
+        # write or a fully expired status still blocks a remote Stop.
+        age = getattr(self.coordinator, "status_age", None)
+        statistics_pending = bool(
+            getattr(self.coordinator, "statistics_pending", False)
+        )
+        pending = self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
+        return (
+            age is not None
+            and age < STATUS_CACHE_MAX_AGE
+            and pending <= int(statistics_pending)
+        )
 
     async def async_press(self) -> None:
         status = cast(WashingMachineStatus, self.coordinator.data)

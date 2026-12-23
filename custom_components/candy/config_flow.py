@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 import logging
 from typing import Any
 
@@ -40,6 +40,7 @@ from .const import (
     CONF_INTEGRATION_TITLE,
     CONF_KEY_APPLIANCE_TYPE,
     CONF_KEY_BRAND,
+    CONF_KEY_CBDO485TWME_COMPATIBILITY,
     CONF_KEY_CHECKUP_ENABLED,
     CONF_KEY_CHECKUP_SCHEDULE,
     CONF_KEY_DEVICE_MODEL,
@@ -97,6 +98,7 @@ from .helpers import (
     is_dualtech,
     is_dualtech_dryer,
     is_washer_dryer,
+    supports_local_cbdo_compatibility,
     supports_scheduled_checkup,
 )
 
@@ -124,12 +126,6 @@ CLOUD_SCHEMA = vol.Schema(
 )
 
 MANUAL_IP_OPTION = "manual"
-
-MAINTENANCE_ENABLE_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_KEY_MAINTENANCE_ENABLED, default=False): bool,
-    }
-)
 
 CHECKUP_ENABLE_SCHEMA = vol.Schema(
     {
@@ -378,6 +374,35 @@ def apply_cloud_appliance_data(
     return new_data
 
 
+def _maintenance_enable_schema(config_data: Mapping[str, Any]) -> vol.Schema:
+    schema = {
+        vol.Required(
+            CONF_KEY_MAINTENANCE_ENABLED,
+            default=config_data.get(CONF_KEY_MAINTENANCE_ENABLED, False),
+        ): bool,
+    }
+    if supports_local_cbdo_compatibility(config_data):
+        schema[
+            vol.Required(
+                CONF_KEY_CBDO485TWME_COMPATIBILITY,
+                default=config_data.get(CONF_KEY_CBDO485TWME_COMPATIBILITY, False),
+            )
+        ] = bool
+    return vol.Schema(schema)
+
+
+def _save_local_cbdo_compatibility(
+    config_data: dict[str, Any], user_input: Mapping[str, Any]
+) -> None:
+    if (
+        supports_local_cbdo_compatibility(config_data)
+        and CONF_KEY_CBDO485TWME_COMPATIBILITY in user_input
+    ):
+        config_data[CONF_KEY_CBDO485TWME_COMPATIBILITY] = bool(
+            user_input[CONF_KEY_CBDO485TWME_COMPATIBILITY]
+        )
+
+
 class OptionsFlowHandler(config_entries.OptionsFlow):
     """Handle the options flow for the COG icon."""
 
@@ -620,17 +645,15 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Ask whether maintenance counters are enabled."""
         if user_input is None:
-            current = self.config_entry.data.get(CONF_KEY_MAINTENANCE_ENABLED, False)
             return self.async_show_form(
                 step_id="maintenance",
-                data_schema=vol.Schema(
-                    {vol.Required(CONF_KEY_MAINTENANCE_ENABLED, default=current): bool}
-                ),
+                data_schema=_maintenance_enable_schema(self.config_entry.data),
             )
         self._pending_data = dict(self.config_entry.data)
         self._pending_data[CONF_KEY_MAINTENANCE_ENABLED] = user_input[
             CONF_KEY_MAINTENANCE_ENABLED
         ]
+        _save_local_cbdo_compatibility(self._pending_data, user_input)
         interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
         is_dryer = self.config_entry.data.get(CONF_KEY_IS_TUMBLE_DRYER, False)
         can_checkup = self.config_entry.data.get(
@@ -1514,11 +1537,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
         """Ask whether maintenance counters should be enabled."""
         if user_input is None:
             return self.async_show_form(
-                step_id="maintenance", data_schema=MAINTENANCE_ENABLE_SCHEMA
+                step_id="maintenance",
+                data_schema=_maintenance_enable_schema(self._config_data),
             )
         self._config_data[CONF_KEY_MAINTENANCE_ENABLED] = user_input[
             CONF_KEY_MAINTENANCE_ENABLED
         ]
+        _save_local_cbdo_compatibility(self._config_data, user_input)
         interface_type = self._config_data.get(CONF_KEY_INTERFACE_TYPE, "")
         can_checkup = self._config_data.get(
             CONF_KEY_MODE

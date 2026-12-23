@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 import json
 import logging
 from pathlib import Path
@@ -29,7 +30,9 @@ from .client.model import (
 from .const import (
     CONF_KEY_APPLIANCE_TYPE,
     CONF_KEY_BRAND,
+    CONF_KEY_CBDO485TWME_COMPATIBILITY,
     CONF_KEY_DEVICE_MODEL,
+    CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_IS_WASHER_DRYER,
     CONF_KEY_MAC_ADDRESS,
     CONF_KEY_MODE,
@@ -49,6 +52,7 @@ from .const import (
     DUALTECH_DRY_TARGET_TO_VALUE,
     DUALTECH_VALUE_TO_DRY_TARGET,
     MODE_FULL_CONTROL,
+    MODE_READ_ONLY,
     SUGGESTED_AREA_BATHROOM,
     SUGGESTED_AREA_KITCHEN,
     UNIQUE_ID_DISHWASHER_TOTAL_CYCLES,
@@ -77,6 +81,28 @@ def remote_control_enabled(data: object) -> bool:
     return (
         isinstance(data, (WashingMachineStatus, TumbleDryerStatus, DishwasherStatus))
         and data.remote_control
+    )
+
+
+def supports_local_cbdo_compatibility(data: Mapping[str, Any]) -> bool:
+    """Offer the exact-model setting to read-only washer-dryers without model data."""
+    return (
+        data.get(CONF_KEY_MODE, MODE_READ_ONLY) == MODE_READ_ONLY
+        and bool(data.get(CONF_KEY_IS_WASHER_DRYER))
+        and not data.get(CONF_KEY_DEVICE_MODEL)
+        and str(data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper()
+        in {"", "3D_DUAL"}
+    )
+
+
+def is_verified_cbdo_washer(config_entry: ConfigEntry) -> bool:
+    """Identify the CBDO485TWME/1-S from cloud metadata or explicit local selection."""
+    data = config_entry.data
+    model = str(data.get(CONF_KEY_DEVICE_MODEL) or "").strip().upper()
+    interface = str(data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper()
+    return (model == "CBDO485TWME/1-S" and interface == "3D_DUAL") or (
+        supports_local_cbdo_compatibility(data)
+        and bool(data.get(CONF_KEY_CBDO485TWME_COMPATIBILITY))
     )
 
 

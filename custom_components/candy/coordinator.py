@@ -10,10 +10,14 @@ import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .client import CandyClient
 from .client.model import MachineState, WashingMachineStatistics, WashingMachineStatus
+from .helpers import remote_control_enabled
+
+STATUS_CACHE_MAX_AGE = 360
 
 
 class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
@@ -62,13 +66,30 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
                 )
 
     @property
+    def status_age(self) -> float | None:
+        """Return the elapsed seconds since the last confirmed device response."""
+        if self._last_successful_read_monotonic is None:
+            return None
+        return time.monotonic() - self._last_successful_read_monotonic
+
+    @property
     def status_fresh(self) -> bool:
         """Reject remote commands if an otherwise confirmed read has aged out."""
+        age = self.status_age
         return (
             self.status_confirmed
             and not self.statistics_pending
-            and self._last_successful_read_monotonic is not None
-            and time.monotonic() - self._last_successful_read_monotonic <= 90
+            and age is not None
+            and age <= 90
+        )
+
+    @property
+    def autodose_available(self) -> bool:
+        """Autodose changes require currently confirmed remote control."""
+        return (
+            self.last_update_success
+            and self.status_fresh
+            and remote_control_enabled(self.data)
         )
 
     def sync_autodose_state(self, status: Any) -> None:
@@ -103,50 +124,42 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
 
     async def async_set_detergent_autodose(self, detergent_on: bool) -> None:
         """Set detergent autodose state."""
-        self._desired_detergent = detergent_on
-        target_soft = self._resolve_target_softener()
-        await self._apply_autodose(detergent_on, target_soft)
+        await self._apply_autodose(detergent_on, None)
 
     async def async_set_softener_autodose(self, softener_on: bool) -> None:
         """Set softener autodose state."""
-        self._desired_softener = softener_on
-        target_det = self._resolve_target_detergent()
-        await self._apply_autodose(target_det, softener_on)
+        await self._apply_autodose(None, softener_on)
 
-    async def _apply_autodose(self, target_det: bool, target_soft: bool) -> None:
+    async def _apply_autodose(
+        self, target_det: bool | None, target_soft: bool | None
+    ) -> None:
         """Apply compound autodose state to hardware with concurrency locking."""
-        if self.data is not None and not isinstance(self.data, WashingMachineStatus):
-            raise ValueError("Autodose is only supported for washing machines.")
-
         async with self._autodose_lock:
+            status = self.data
+            if status is not None and not isinstance(status, WashingMachineStatus):
+                raise ValueError("Autodose is only supported for washing machines.")
+            if status is None or not self.autodose_available:
+                raise HomeAssistantError(
+                    "Autodose is unavailable: refresh appliance status and try again"
+                )
+
             actual_det = (
-                self._desired_detergent
-                if self._desired_detergent is not None
-                else target_det
+                self._resolve_target_detergent() if target_det is None else target_det
             )
             actual_soft = (
-                self._desired_softener
-                if self._desired_softener is not None
-                else target_soft
+                self._resolve_target_softener() if target_soft is None else target_soft
             )
-
-            status = self.data if isinstance(self.data, WashingMachineStatus) else None
-            prior_det = status.detergent_on if status is not None else None
-            prior_soft = status.softener_on if status is not None else None
-
-            if status is not None:
-                status.detergent_on = actual_det
-                status.softener_on = actual_soft
-                self.async_update_listeners()
+            prior_det, prior_soft = status.detergent_on, status.softener_on
+            self._desired_detergent, self._desired_softener = actual_det, actual_soft
+            status.detergent_on, status.softener_on = actual_det, actual_soft
+            self.async_update_listeners()
 
             try:
                 await self.client.set_autodose(actual_det, actual_soft)
                 await self.async_request_refresh()
             except Exception:
-                if status is not None:
-                    status.detergent_on = prior_det
-                    status.softener_on = prior_soft
-                    self.async_update_listeners()
+                status.detergent_on, status.softener_on = prior_det, prior_soft
+                self.async_update_listeners()
                 self._desired_detergent = (
                     bool(prior_det) if prior_det is not None else None
                 )

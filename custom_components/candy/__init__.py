@@ -8,6 +8,7 @@ import copy
 from datetime import timedelta
 import json
 import logging
+from time import monotonic
 from typing import Any, cast
 from urllib.parse import quote, urlencode
 
@@ -58,7 +59,6 @@ from .const import (
     CONF_KEY_CHECKUP_LAST_RESULT,
     CONF_KEY_CHECKUP_PENDING,
     CONF_KEY_CHECKUP_SCHEDULE,
-    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_IS_DISHWASHER,
     CONF_KEY_IS_TUMBLE_DRYER,
@@ -127,12 +127,17 @@ from .const import (
     UNIQUE_ID_WASHING_MACHINE,
     UNIQUE_ID_WINE_COOLER,
 )
-from .coordinator import CandyDataUpdateCoordinator, CandyWashingStatisticsCoordinator
+from .coordinator import (
+    STATUS_CACHE_MAX_AGE,
+    CandyDataUpdateCoordinator,
+    CandyWashingStatisticsCoordinator,
+)
 from .helpers import (
     cycles_remaining,
     get_appliance_error_notification_strings,
     is_dishwasher_digit_or_smooth_interface,
     is_dualtech,
+    is_verified_cbdo_washer,
     localized_notification_text,
     restore_last_known_statistics as _restore_last_known_statistics,
 )
@@ -381,17 +386,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
 
     session = async_get_clientsession(hass)
     # This washer-dryer firmware reports RemTime in minutes and DelVal in hours.
-    verified_cbdo = (
-        str(interface_type or "").strip().upper() == "3D_DUAL"
-        and str(config_entry.data.get(CONF_KEY_DEVICE_MODEL, "")).strip().upper()
-        == "CBDO485TWME/1-S"
-    )
+    verified_cbdo = is_verified_cbdo_washer(config_entry)
     client = CandyClient(
         session,
         ip_address,
         encryption_key,
         use_encryption,
-        interface_type,
+        "3D_DUAL" if verified_cbdo else interface_type,
         remaining_time_in_minutes=verified_cbdo,
         delay_in_hours=verified_cbdo,
         strict_legacy_statistics_prepare=verified_cbdo,
@@ -416,20 +417,20 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         )
 
     consecutive_timeouts = 0
+    first_no_get: float | None = None
 
     async def update_status():
-        nonlocal last_known_status, consecutive_timeouts
+        nonlocal last_known_status, consecutive_timeouts, first_no_get
         # Inhibit coordinator poll while write operation or post-command settling delay is active
         entry_data_dict = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
-        if (
-            entry_data_dict.get(DATA_KEY_WRITE_PENDING, 0) > 0
-            and last_known_status is not None
-        ):
+        if entry_data_dict.get(DATA_KEY_WRITE_PENDING, 0) > 0:
             _LOGGER.debug(
                 "Skipping coordinator poll for %s: write operation pending", ip_address
             )
             coordinator.status_confirmed = False
-            return last_known_status
+            if last_known_status is not None:
+                return last_known_status
+            raise UpdateFailed("Status read deferred: appliance command pending")
 
         prev_state = getattr(last_known_status, "machine_state", None)
         is_already_off = prev_state in (MachineState.OFF, WineCoolerState.OFF)
@@ -449,6 +450,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 _LOGGER.debug("Fetched status: %s", status)
                 last_known_status = status
                 consecutive_timeouts = 0
+                first_no_get = None
                 coordinator.update_interval = (
                     SCAN_INTERVAL_ACTIVE_TESTED_WASHER
                     if verified_cbdo
@@ -469,8 +471,16 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             # A reply proves that the appliance is reachable, not that it is
             # off or that the cached telemetry is current.
             consecutive_timeouts = 0
-            if last_known_status is not None:
+            now = monotonic()
+            if first_no_get is None:
+                first_no_get = now
+            age = coordinator.status_age
+            if age is None:
+                # A restored offline status has no confirmed read timestamp.
+                age = now - first_no_get
+            if last_known_status is not None and age < STATUS_CACHE_MAX_AGE:
                 return last_known_status
+            last_known_status = None
             raise UpdateFailed(str(err)) from err
         except (TimeoutError, aiohttp.ClientError) as err:
             coordinator.status_confirmed = False
@@ -1474,13 +1484,7 @@ def _register_appliance_error_listener(
         unknown_err_msg = "Unknown washing machine error code: %s"
     lang = config_entry.data.get(CONF_KEY_PROGRAM_LANGUAGE, hass.config.language)
 
-    verified_cbdo = (
-        appliance_type == "washer"
-        and str(config_entry.data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper()
-        == "3D_DUAL"
-        and str(config_entry.data.get(CONF_KEY_DEVICE_MODEL) or "").strip().upper()
-        == "CBDO485TWME/1-S"
-    )
+    verified_cbdo = appliance_type == "washer" and is_verified_cbdo_washer(config_entry)
 
     def _log_unknown_error(code: int) -> None:
         if verified_cbdo and code == 255:
