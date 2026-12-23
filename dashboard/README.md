@@ -34,7 +34,7 @@ after installing it.
    > - **Washing Machines & Washer-Dryers:** Use [`maintenance.yaml`](maintenance.yaml).
    > - **Dishwashers:** Use [`dishwasher-maintenance.yaml`](dishwasher-maintenance.yaml).
    > - **Tumble Dryers:** Not needed; standalone dryers use live hardware alerts (lint filter & water tank) built directly into [`tumble-dryer.yaml`](tumble-dryer.yaml).
-   > - **Ovens & Wine Coolers:** These appliances are read-only sensor integrations and do not use control or maintenance cards.
+   > - **Ovens & Wine Coolers:** There are no example cards for these appliances. Some wine coolers expose a light control.
 2. **Add to your dashboard:**
    - Open your Home Assistant dashboard and click the pencil icon (**Edit Dashboard**) in the top right.
    - Click **Add Card**, scroll down to the bottom, and select **Manual** (or Edit as YAML).
@@ -47,5 +47,5 @@ after installing it.
      - If your sensor is `sensor.my_candy_dryer`, replace `<machine_name>` with `my_candy_dryer`.
 
    > [!NOTE]
-   > **Home Assistant in a language other than English:** the cards use English entity IDs, like `sensor.<machine_name>_wash_cycle_status`. On new installs, Home Assistant creates entity IDs in your language (for example `sensor.lavatrice_stato_ciclo_di_lavaggio` in Italian), so replacing `<machine_name>` is not enough. Check the real entity IDs in **Settings** > **Devices & Services** > **Candy** > your device, and update them in the card. You can also rename the entities to the English IDs used by the cards. Existing entity IDs and newly created IDs can differ. The entity registry is the reference for your installation.
+   > **Localized or customized entity IDs:** the templates use English IDs, such as `sensor.<machine_name>_wash_cycle_status`. Home Assistant may generate localized IDs or keep IDs from an earlier installation. Check the actual IDs under **Settings** > **Devices & Services** > **Candy** > your device. Edit the card YAML to use those IDs and preserve the names used by existing automations.
 4. Click **Save**.

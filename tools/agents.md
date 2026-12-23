@@ -1,8 +1,13 @@
 # Candy Simply-Fi Diagnostic & Dissection Tool (`simplyfi.py` v2.1.0)
 
-This documentation provides the technical and architectural reference for developers and LLM agents working with `tools/simplyfi.py`.
+This page describes the telemetry handled by the legacy developer utility
+[`simplyfi.py`](simplyfi.py). For a configured appliance, start with the
+[diagnostics export in Home Assistant](../README.md#diagnostics-and-support).
 
-`simplyfi.py` is a standalone Python utility designed to recover device encryption keys, dissect real-time appliance telemetry across all Candy Simply-Fi and Hoover Wizard appliance families, audit remote control readiness, execute write commands, and produce sanitized diagnostic dumps for troubleshooting and onboarding new appliances.
+The utility can inspect telemetry and remote-control readiness independently
+of Home Assistant. Treat direct appliance access as a separate diagnostic
+path. For routine troubleshooting use status readings and confirm the
+appliance is idle before requesting statistics.
 
 ---
 
@@ -21,7 +26,10 @@ Because the onboard microcontrollers (Microchip PIC32 / Espressif ESP32/8266) fe
 
 ## 2. Appliance Family Telemetry Schemas
 
-`simplyfi.py` v2.1.0 automatically detects the root JSON envelope and decodes domain-specific registers across **all 9 appliance families**:
+`simplyfi.py` v2.1.0 recognizes the following telemetry envelopes.
+These schemas also cover device families for which VZ-Candy has no Home
+Assistant platform. Use the [integration compatibility table](../README.md#compatibility-note)
+to check which appliances the integration supports.
 
 | Appliance Family | Root Key | Authoritative Class (`classes4.dex`) | Primary Telemetry Registers |
 | :--- | :--- | :--- | :--- |
@@ -47,10 +55,6 @@ Because the onboard microcontrollers (Microchip PIC32 / Espressif ESP32/8266) fe
 For washing machines and tumble dryers, flash counters require a two-step sequence:
 1. `GET /http-prepareStatistics.json?encrypted={0|1}`: Signals the MCU to dump internal cycle counters into memory buffer.
 2. `GET /http-getStatistics.json?encrypted={0|1}`: Returns `{"statusCounters": {"Program1": "10", ...}}`.
-
-### 3.3 Command Execution (Write)
-* **Endpoint**: `GET /http-write.json?encrypted=1&data=<HEX_ENCRYPTED_QUERY>`
-* **Pre-conditions**: Appliance must report remote control enabled (`WiFiStatus=1`, `StatoWiFi=1`, `RemCode=1`, or `r1=1`).
 
 ---
 

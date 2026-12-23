@@ -8,7 +8,7 @@
 
 ## How did you test it?
 
-<!-- For example: tests, and/or the appliance model you tried it on. -->
+<!-- Record the tested commit, Home Assistant versions, and both test outcomes and appliance observations as applicable. Include the model, interface and whether a cycle completed or was cancelled. -->
 
 ## Checklist
 

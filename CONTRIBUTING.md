@@ -23,7 +23,9 @@ make check
 If `python3` points at a different version, select the interpreter explicitly
 when you create the environment, for example `VZ_CANDY_PYTHON=python3.14 make setup`.
 `make check` runs linting, formatting checks, type checking and tests in that
-environment. The Docker command also verifies both coverage gates and Hassfest.
+environment. `make test` and `make test-coverage` both report and enforce
+coverage. `make ci` runs the full checks in both Docker environments
+and includes Hassfest.
 
 `make develop` starts a local Home Assistant instance on
 `127.0.0.1:8123` using this checkout's `config/` folder. Use a separate
@@ -34,7 +36,22 @@ run `make setup` again after cleaning.
 
 - Keep each pull request small and about one thing.
 - Explain what you changed and why, in simple words.
-- If you tested on a real appliance, write the model in the pull request.
+- Record the commit and Home Assistant version. Identify simulated checks,
+  observations on hardware and the specific appliance model. For a delayed
+  program, report whether the request was confirmed, cancelled or ran to completion.
+
+## Appliance compatibility changes
+
+Describe the exact model and interface when adding a firmware-specific
+conversion or command. The CBDO485TWME/1-S telemetry profile is selected
+from exact metadata or the eligible local read-only option in
+`is_verified_cbdo_washer`. Telemetry and the combined-cycle builder share
+`matches_cbdo_model` for the metadata match. The builder also checks the
+program type and allowed drying targets. If extending
+this logic, keep model identification and write capability distinct.
+Test the matched model, a different model with the same interface, and
+the local read-only selection. Use the appliance's confirmed state to
+validate a programming change. [CBDO test record](docs/collaudo-cbdo.md)
 
 ## Using AI tools
 

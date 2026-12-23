@@ -1,6 +1,6 @@
 # VZ-Candy — Guida italiana
 
-> **Stato del progetto: sviluppo e collaudo.** Questa guida descrive le build di sviluppo del fork. Il fork parte da [Candy Simply-Fi 1.8.0](https://github.com/BigMoby/home-assistant-candy/commit/f479b9339a498a2373494f97045b9f4b433a4d41), commit upstream `f479b93`. `3da115a2` è un commit del fork sui comandi con telemetria in cache. Il collaudo hardware successivo è stato effettuato con la build `e88c73b`. Le correzioni ulteriori sono in verifica sul ramo `develop`.
+> **Stato del progetto: sviluppo e collaudo.** Il fork parte da [Candy Simply-Fi 1.8.0](https://github.com/bigmoby/home-assistant-candy/commit/f479b9339a498a2373494f97045b9f4b433a4d41), commit upstream `f479b93`. Per identificare una build del fork indica il commit. Il [verbale del 22–23 dicembre](collaudo-cbdo.md) documenta le prove più recenti sulla Candy e indica la revisione usata in ciascuna.
 
 VZ-Candy è un fork indipendente di [bigmoby/home-assistant-candy](https://github.com/bigmoby/home-assistant-candy), per Home Assistant. Conserva la licenza MIT e il dominio `candy`, così da mantenere la compatibilità con le configurazioni esistenti. Non è un prodotto ufficiale Candy, Hoover o Haier.
 
@@ -10,22 +10,22 @@ Il fork nasce per mantenere sotto controllo le correzioni, verificare gli aggior
 
 | Modello | Interfaccia | Stato del collaudo |
 | --- | --- | --- |
-| Candy CBDO485TWME/1-S | `3D_DUAL` | Avvio, residuo, fine ciclo, programmi aggiuntivi e arresto verificati su hardware reale |
+| Candy CBDO485TWME/1-S | `3D_DUAL` | Avvio, residuo, fine ciclo, programmi aggiuntivi, arresto, un ciclo completo con asciugatura e programmazioni ritardate annullate. [Verbale per revisione](collaudo-cbdo.md) |
 | Altri modelli Simply-Fi | Diverse | Compatibilità ereditata dall'originale; non ricollaudata integralmente nel fork |
 
 Le prime prove hardware sono state eseguite su Home Assistant 2026.12.2. Le prove successive su 2026.12.3 sono riportate nel verbale. Non equivale a una certificazione di compatibilità con tutti i modelli, firmware o versioni di Home Assistant. Per altre famiglie fare riferimento alla [matrice originale](../README.md#compatibility-note).
 
 ### Correzioni introdotte nel fork
 
-- Interpretazione del registro `RemTime` in minuti per il modello CBDO485TWME/1-S con interfaccia `3D_DUAL`. In sola lettura seleziona il modello esatto nella schermata «Contatori di manutenzione», anche per una voce già configurata. La conversione da secondi resta quella predefinita per gli altri modelli.
+- Interpretazione di `RemTime` in minuti per la CBDO485TWME/1-S con interfaccia `3D_DUAL`. Per una lavasciuga già riconosciuta come tale, configurata in sola lettura e priva del modello, l'opzione di compatibilità è disponibile nella schermata «Contatori di manutenzione» se l'interfaccia è vuota o `3D_DUAL`. Puoi selezionarla durante la configurazione o nelle opzioni di una voce esistente. Applica la conversione della telemetria. Per i comandi serve il controllo completo.
 - La disponibilità dei pulsanti di lavaggio richiede uno stato utilizzabile, il controllo remoto attivo e l'assenza di altri comandi in corso.
 - Il coordinatore distingue una lettura riuscita da uno stato mantenuto in cache in seguito a timeout o errori. La cache non costituisce da sola un'autorizzazione all'invio di un comando.
 - Ricontrollo della disponibilità nel percorso di invio dei comandi dei pulsanti. Queste modifiche non sostituiscono le protezioni fisiche dell'elettrodomestico e non attestano ogni possibile condizione interna.
 
-- Letture riuscite tracciate separatamente dalla cache tramite `last_successful_read` e `telemetry_confirmed`; i comandi di avvio e autodosaggio richiedono una conferma entro 90 secondi. Stop può accodarsi a una lettura delle statistiche o usare l'ultimo stato remoto noto per un massimo di sei minuti. Con risposte persistenti `NO GET`, trascorso il limite la telemetria di stato diventa indisponibile fino alla prima lettura valida.
-- Polling di 20 secondi durante il ciclo per il modello CBDO485TWME/1-S; intervallo ordinario di 60 secondi per gli altri casi, con gestione offline ereditata dall'integrazione.
+- Il sensore principale di lavatrice e lavasciuga espone `last_successful_read` e `telemetry_confirmed`. I pulsanti remoti di lavatrici, lavasciuga, asciugatrici e lavastoviglie, eccetto Stop, richiedono una conferma entro 90 secondi. La stessa soglia vale per l'autodosaggio della lavatrice. Stop può usare l'ultimo stato remoto noto finché ha meno di sei minuti. Su lavatrici e lavasciuga può anche attendere la fine di una lettura delle statistiche. Con `NO GET` persistente, dopo il limite il polling rende lo stato indisponibile. [Protezioni per famiglia](remote-control.md#telemetry-and-command-failures).
+- Polling di 20 secondi per il modello CBDO485TWME/1-S durante ciclo, pausa e partenza ritardata. L'intervallo ordinario è 60 secondi. Lo stato offline segue la logica di recupero.
 - Lettura delle statistiche distinta dall'invio di un comando: il blocco viene rilasciato e i listener notificati anche in caso di errore. Non viene forzata una lettura supplementare: una lettura saltata o un errore invalidano la conferma, il polling normale la ripristina.
-- La risposta esatta `NO GET` è trattata come telemetria temporaneamente indisponibile, non come prova di spegnimento né lettura confermata. Gli errori di connessione dei comandi producono un messaggio Home Assistant; non si inviano automaticamente comandi duplicati.
+- Una lettura `NO GET` indica telemetria temporaneamente indisponibile. I pulsanti remoti traducono il rifiuto del comando e alcuni errori di connessione in un messaggio Home Assistant. Verifica lo stato fisico prima di ritentare.
 - Costruzione di `DeviceInfo` tramite argomenti del costruttore, senza la sintassi da dizionario deprecata in HA 2026.12. Il timestamp della lettura reale è escluso dagli attributi registrati dal Recorder.
 
 ## 2. Installazione e aggiornamenti
@@ -39,14 +39,22 @@ Le prime prove hardware sono state eseguite su Home Assistant 2026.12.2. Le prov
 ### Installazione di sviluppo (manuale)
 
 1. Scaricare il sorgente dal [repository VZ-Candy](https://github.com/Victtor968/VZ-Candy), selezionando il commit o il tag concordato, non un ramo aggiornabile senza controllo. In questa fase non esiste ancora una release stabile.
-2. Nell’archivio dei sorgenti la cartella è `custom_components/candy`. Lo ZIP manuale prodotto dalla CI contiene `candy/` alla radice. Copiare la cartella `candy` sotto `custom_components` di Home Assistant, conservando il backup fuori dalla directory delle integrazioni attive. Non installare il fork in parallelo con l'integrazione originale: entrambi usano il dominio `candy`.
+2. Nell’archivio dei sorgenti la cartella è `custom_components/candy`. Lo ZIP del pacchetto manuale contiene `candy/` alla radice. Sostituire l'intera cartella `custom_components/candy`, conservando la copia precedente fuori dalla directory delle integrazioni attive. Mantenere la voce Candy già configurata e verificare i file del commit. Usare una sola sorgente per il dominio `candy`.
 3. Controllare la configurazione (su Home Assistant OS/Supervised, ad esempio `ha core check`). Se il controllo fallisce, ripristinare il backup prima di riavviare.
 4. Riavviare Home Assistant e controllare il caricamento dell'integrazione, i log, le entità e la configurazione esistente.
 5. Se l'integrazione non è già configurata, aggiungere **Candy** da Impostazioni → Dispositivi e servizi → Aggiungi integrazione; inserire l'IP locale dell'elettrodomestico e seguire il flusso di configurazione. Il controllo completo, se supportato, richiede il catalogo programmi e può comportare un'autenticazione iniziale Simply-Fi. Non inserire credenziali in file di configurazione pubblici.
 
 ### Marketplace (Home Assistant 2026.11 e successivi) / HACS (versioni precedenti)
 
-Da Home Assistant 2026.11 il Marketplace è integrato in Home Assistant e sostituisce HACS ([note ufficiali](https://www.home-assistant.io/blog/2026/11/04/release-202611/)); il file hacs.json rimane necessario al pacchetto. Il repository VZ-Candy può essere aggiunto dal collegamento come repository personalizzato. Non aggiornare VZ-Candy dal repository originale: condivide il dominio candy e ne sovrascriverebbe i file. Il Marketplace non permette l'installazione di due repository con lo stesso dominio ([documentazione sviluppatori](https://contributors.home-assistant.io/marketplace/guides/integrations/)); se l'integrazione originale è ancora configurata, la disinstallazione richiede la cancellazione della relativa configurazione, dei dispositivi e delle entità ([documentazione ufficiale](https://www.home-assistant.io/integrations/marketplace/#uninstalling-a-repository)). La procedura di migrazione preservando entità, automazioni, dominio e configurazione non è ancora validata. Non disinstallare l'originale su un'istanza attiva per provarla.
+Da Home Assistant 2026.11 il Marketplace prende in carico i repository
+installati con HACS. Il fork può essere aggiunto come repository personalizzato.
+Il nome del pacchetto in `hacs.json` è VZ-Candy. La voce integrata conserva il dominio
+`candy`, il nome Candy e la versione manifest `1.8.0`. Identifica il fork
+installato manualmente dal commit e controlla la sorgente degli aggiornamenti.
+La migrazione automatica HACS→Marketplace conserva la sorgente esistente.
+Il passaggio dall'originale al fork resta da validare. Se l'interfaccia
+propone «Elimina e disinstalla», interrompi la prova prima di cancellare
+la configurazione, i dispositivi e le entità. [Guida alla distribuzione](distribution.md#marketplace-and-hacs) · [Documentazione Home Assistant](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
 
 ### Polling nativo di Home Assistant
 
@@ -69,7 +77,16 @@ Il controllo remoto deve essere abilitato fisicamente dalla lavatrice, secondo l
 
 Il residuo è una stima generata dall'elettrodomestico, non un timer locale che diminuisce obbligatoriamente ogni 60 secondi. L'aggiornamento dipende dalla frequenza di interrogazione, dalle fasi del programma e dalla risposta del firmware. In caso di dati obsoleti aggiornare lo stato, senza ripetere alla cieca un comando già inviato.
 
-Sulla CBDO485TWME/1-S, `DelVal` esprime il numero di ore di ritardo. Home Assistant stima l’orario di partenza dalla prima lettura valida con la partenza programmata e lo mantiene durante l’attesa. Un nuovo caricamento dell’integrazione può ricostruire la stima. `RemTime` indica la durata del ciclo stimata dal firmware.
+Sulla CBDO485TWME/1-S, il selettore del ritardo prepara una programmazione.
+Il firmware conferma il ritardo dopo l'invio. `DelVal=2` durante una partenza
+programmata vale due ore. In attesa `DelVal=255` equivale a nessun ritardo
+programmato. `Err=255` è un altro registro e il suo significato resta
+sconosciuto. Home Assistant calcola l’orario dalla prima lettura valida con
+ritardo positivo e lo mantiene durante l’attesa. Un ricaricamento
+dell’integrazione può ricostruire la stima. Durante la programmazione
+`RemTime` è la durata del ciclo stimata dal firmware. Dopo l'annullamento
+il selettore può conservare il valore come anteprima, mentre il sensore
+confermato torna a zero. [Prove con ritardo di due ore](collaudo-cbdo.md#partenza-ritardata-e-annullamento-dalla-plancia).
 
 ## 4. Plancia Home Assistant
 
@@ -96,7 +113,7 @@ I sensori di potenza e gli identificativi delle entità sono specifici dell'inst
 Per diagnosticare un singolo avvio della lavatrice, impostare a `debug` il solo logger
 `custom_components.candy.washer_start`. Due righe con lo stesso `id` associano
 il programma, i campi di asciugatura presenti nella richiesta e l'esito della
-scrittura al primo `DryT`. Nel ciclo combinato verificato sulla CBDO485TWME/1-S
+scrittura al primo `DryT`. Nel [ciclo combinato verificato sulla CBDO485TWME/1-S](collaudo-cbdo.md#ciclo-completo-con-pronto-stiro)
 l'integrazione invia l'obiettivo di asciugatura nel campo `Dry`. Il valore di
 stato `DryT` proviene dalle successive letture della lavatrice.
 `http_200_without_rejection` indica
@@ -110,6 +127,10 @@ logger dedicato omette indirizzi, comandi completi, credenziali e corpo delle
 risposte.
 
 ## 6. Collaudo prima della prima release
+
+Questa sezione conserva le prove precedenti. Il [verbale del 22–23 dicembre](collaudo-cbdo.md)
+riporta il ciclo combinato completo, l'orario di partenza, le programmazioni
+annullate e la verifica di installazione di `125d47f`.
 
 | Prova | Esito |
 | --- | --- |
@@ -149,17 +170,17 @@ docker compose build test-2025-10-4 test
 
 for service in test-2025-10-4 test; do
   # Polling, timeout, comandi e registro dispositivi
-  docker compose run --rm --no-deps -T "$service" python -m pytest -p no:cacheprovider \
+  docker compose run --rm --no-deps -T "$service" python -m pytest --no-cov -p no:cacheprovider \
     tests/test_coordinator_resilience.py tests/test_command_invariants.py \
     tests/test_helpers.py tests/test_review_findings.py || exit 1
 
   # Rifiuto e recupero delle statistiche
-  docker compose run --rm --no-deps -T "$service" python -m pytest -p no:cacheprovider \
+  docker compose run --rm --no-deps -T "$service" python -m pytest --no-cov -p no:cacheprovider \
     tests/test_coordinator_resilience.py \
     -k 'rejected_statistics or legacy_statistics_prepare or statistics_firmware_error' || exit 1
 
   # Fase comunicata dal firmware e codice di errore
-  docker compose run --rm --no-deps -T "$service" python -m pytest -p no:cacheprovider \
+  docker compose run --rm --no-deps -T "$service" python -m pytest --no-cov -p no:cacheprovider \
     tests/test_sensor_washing_machine.py::test_firmware_phase_reliability_is_model_scoped \
     tests/test_sensor_washing_machine.py::test_undocumented_firmware_error_code_is_preserved || exit 1
 done
@@ -168,6 +189,8 @@ done
 Per la suite completa usa `docker compose run --rm --no-deps -T test-2025-10-4`
 e `docker compose run --rm --no-deps -T test`. Ogni ambiente deve raggiungere
 una copertura delle righe di almeno **99,50%** per `custom_components.candy`.
+La soglia è attiva anche con pytest diretto. Le selezioni sopra usano
+`--no-cov` per eseguire soltanto i casi mirati.
 La [guida della pipeline](ci.md) documenta anche Hassfest, HACS, lo ZIP manuale e le condizioni per la pubblicazione.
 
 ### Collaudo del 21 dicembre 2026 — Home Assistant 2026.12.3
@@ -248,7 +271,8 @@ La prova è durata 19 min 14 s tra le prime letture confermate di avvio (17:43:
 - [Run 40](https://github.com/Victtor968/VZ-Candy/actions/runs/50866402711): **tutti i job superati**, inclusi Lint, Format and Test, Hassfest e Marketplace package validation. È verificata la validazione del pacchetto, non una nuova installazione.
 - Aggiunta non distruttiva del fork come repository personalizzato nel Marketplace di Home Assistant 2026.12.3, riuscita. Il Marketplace offre però f479b93 del ramo principale, non il candidato in develop. Anche il comando Installa un'altra versione ha offerto solamente f479b93; finestra annullata senza installare nulla.
 - Creato un backup completo locale prima della migrazione; verificati il tipo completo, la leggibilità del backup, il controllo gzip dell'archivio Home Assistant e la presenza di registri entità, dispositivi, voci di configurazione e automazioni. Non effettuato un ripristino reale. Nessuna disinstallazione sul sistema attivo.
-- Per completare la prova reale di distribuzione occorre rendere disponibile nel Marketplace un candidato verificato. Il proprietario ha scelto di non pubblicare ancora neppure una prerelease, e di eseguire l'eventuale migrazione sul sistema reale soltanto dopo backup completo verificato. Il ramo principale e i tag rimangono invariati; non usare il commit vecchio come sostituto della build candidata.
+- Per completare la prova di distribuzione occorre rendere selezionabile
+  il candidato verificato e seguire i [criteri di migrazione in ambiente isolato](distribution.md#migration-acceptance-checks).
 
 ## 7. Sviluppo, crediti e licenza
 

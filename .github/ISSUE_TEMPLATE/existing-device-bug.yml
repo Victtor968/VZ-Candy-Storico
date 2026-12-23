@@ -12,7 +12,8 @@ body:
     id: versions
     attributes:
       label: Integration & Home Assistant Versions
-      placeholder: "e.g. Candy vX.Y.Z (HACS/Marketplace), Home Assistant 2026.x.x"
+      description: Include the repository and source (manual, HACS or Marketplace), the commit or release, and the Home Assistant version.
+      placeholder: "e.g. VZ-Candy 125d47f (manual), Home Assistant 2026.12.3"
     validations:
       required: true
 
@@ -38,7 +39,7 @@ body:
     id: description
     attributes:
       label: Description & Steps to Reproduce
-      description: Describe what happened, what you expected to happen, and the steps to reproduce it.
+      description: Describe what happened, what you expected, and the steps to reproduce it. For remote commands, include the displayed values and whether the appliance confirmed the program.
     validations:
       required: true
 

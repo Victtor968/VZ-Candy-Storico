@@ -24,11 +24,10 @@ The job that uploads release assets has write access.
 The [matrix workflow](../.github/workflows/test-matrix.yml) verifies the
 installed Home Assistant and Python versions before running Ruff lint,
 Ruff formatting, ty and pytest. Each job requires **99.50% line coverage** for
-`custom_components.candy`. Coverage is checked per environment. Both jobs run
-with the checkout mounted read-only and Docker networking disabled. Percentages can differ
-because HA 2025.10.4 exercises the Voluptuous fallback and HA 2026.12.3
-uses Probatio. Pytest loads Home Assistant before third-party plugins so
-Core can initialize its HTTP client. The normal plugin discovery remains enabled.
+`custom_components.candy` through the defaults in [`pytest.ini`](../pytest.ini).
+Both jobs run with the checkout mounted
+read-only and Docker networking disabled. Percentages can differ because
+HA 2025.10.4 exercises the Voluptuous fallback and HA 2026.12.3 uses Probatio.
 
 To run both suites, the static checks, the coverage gates, the ZIP smoke test
 and Hassfest locally, use Docker Compose v2, Git and Python 3:
@@ -42,12 +41,64 @@ To run one full suite or a targeted selection:
 ```sh
 docker compose build test
 docker compose run --rm --no-deps -T test
-docker compose run --rm --no-deps -T test python -m pytest -p no:cacheprovider \
+docker compose run --rm --no-deps -T test python -m pytest --no-cov -p no:cacheprovider \
   tests/test_coordinator_resilience.py
 ```
 
-The targeted command overrides the Compose test command and omits the coverage
-gate. Substitute `test-2025-10-4` to run the same check in the older environment.
+A plain `python -m pytest` from the repository root, `make test`,
+`make test-coverage`, `make check` and the Compose test command all use the
+same gate. For a deliberately targeted run, `--no-cov` disables the coverage
+report and threshold while keeping the Home Assistant preload. For
+HA 2025.10.4, build and run `test-2025-10-4` instead.
+
+### Pytest startup on HA 2026.12.3
+
+On `b22c7e1`, collecting tests with `-p respx` reproduces an import-order
+failure before test collection in the HA 2026.12.3 image. The error says
+`httpx was already imported`. Commit `cb5dd44` adds `-p homeassistant` to
+[`pytest.ini`](../pytest.ini) so Home Assistant can initialize its HTTP client
+before third-party pytest plugins load. The Compose command keeps those
+options, and normal plugin discovery remains enabled. Avoid clearing
+`addopts` when reproducing test results on this version.
+
+### Build reproducibility
+
+The [test Dockerfile](../docker/Dockerfile) uses Debian-based Python images
+by OCI digest. The compiler and operating-system libraries come from the
+pinned image. The test image installs the versions and SHA-256 hashes in the
+lock for [Python 3.13](../docker/requirements-3.13.lock) or
+[Python 3.14](../docker/requirements-3.14.lock). These files record the full
+Python package set for the matrix. [Build backends](../docker/build-backends.lock)
+are pinned separately for the packages that compile from source. Pip
+checks the installed dependency graph and verifies offline that the
+development and test requirements are satisfied by the locks.
+
+The local development requirements retain their compatibility ranges.
+The Docker locks cover Linux x86-64 and ARM64 artifacts. A build still
+requires access to the pinned images and Python artifacts. Builds on
+different architectures can select different wheels and produce different
+image bytes. Updating the matrix means resolving the development and test
+requirements for each supported Python version, recording the new exact
+versions and approved Linux artifact hashes, and rebuilding and testing
+both environments.
+See [Docker's guidance on base images](https://docs.docker.com/build/building/best-practices/#pin-base-image-versions)
+and [pip's guide to repeatable installs](https://pip.pypa.io/en/stable/topics/repeatable-installs/).
+
+For a CI discrepancy, record the commit, architecture, image ID and
+the pytest command. Run `make ci` from a clean checkout when comparing it
+to GitHub. Tests see the mounted working tree and the ZIP uses committed
+files from `HEAD`.
+
+### Official Home Assistant image
+
+The optional runtime check starts Home Assistant 2026.12.3 with simulated
+device replies and networking disabled. It checks loading, restart,
+unload, setup, reconfiguration and entity identity in the official image.
+It is a separate smoke check from the pytest matrix.
+
+```sh
+docker compose run --rm --no-deps -T runtime
+```
 
 ## Package checks
 
@@ -78,6 +129,7 @@ checks that the tag matches the manifest and still points at the tested commit. 
 
 The release asset `candy-<version>.zip` contains `candy/` at its root for
 manual installation. The license notice is copied with the integration.
-Marketplace and HACS use `custom_components/candy/` from
-the repository version because [`hacs.json`](../hacs.json) uses the source
-layout. It sets Home Assistant 2025.10.4 as the minimum release version.
+Marketplace and HACS use `custom_components/candy/` from the repository
+revision. [`hacs.json`](../hacs.json) declares Home Assistant 2025.10.4 as
+the minimum for released versions. The [distribution guide](distribution.md)
+explains how a revision is selected and what the package checks cover.

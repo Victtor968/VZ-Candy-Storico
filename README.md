@@ -14,12 +14,16 @@
 [![Upstream CI](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml/badge.svg)](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml)
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 
+The fork CI badge tracks `develop`. For a candidate, check the workflow
+run attached to that commit or pull request.
+
 [![Support original author Fabio Mauro](https://img.shields.io/badge/donate-BuyMeCoffee-yellow.svg)](https://www.buymeacoffee.com/bigmoby)
 
 VZ-Candy integrates compatible Candy, Haier and Hoover Simply-Fi appliances
 with Home Assistant. The [CI matrix](docs/ci.md) tests Home Assistant 2025.10.4
 and 2026.12.3. The [Italian guide](docs/VZ-Candy-IT.md) records the hardware
-checks performed on the Candy CBDO485TWME/1-S.
+checks performed on the Candy CBDO485TWME/1-S, including a
+[completed wash-and-dry cycle and separate delayed-start tests](docs/collaudo-cbdo.md).
 ---
 
 ## ✨ Features
@@ -31,9 +35,9 @@ checks performed on the Candy CBDO485TWME/1-S.
   - 🔪 Dishwasher — with **Full Remote Control** (see below)
   - 🍳 Oven
   - 🍷 Wine Cooler / Cellar
-- **Full Remote Control:** Complete interactive control panel for **washing machines**, **washer-dryer combos**, **tumble dryers** and **dishwashers** (see the [compatibility matrix](#compatibility-note) for supported and tested models). Select localized programs, adjust wash & dry parameters (temp, spin speed, soil level, drying mode), start/pause/stop cycles, and track remote status.
+- **Full Remote Control:** Interactive controls for compatible **washing machines**, **washer-dryer combos**, **tumble dryers** and **dishwashers**. Available program settings and cycle actions depend on the appliance and interface. See the [compatibility matrix](#compatibility-note).
 - **Strict HA Compatibility:** Type checked with [ty](https://github.com/astral-sh/ty) in both Home Assistant CI jobs.
-- Uses the **local device API** for real-time responsiveness, even in Full Control mode: the Simply-Fi Cloud is used once only to download detailed information about your appliance.
+- Status reads and cycle commands use the **local device API**. Initial Full Control setup uses Simply-Fi sign-in to retrieve the program catalog. An explicit catalog update can use the cloud again.
 - Creates dedicated, native semantic sensors (e.g., remaining time, current status, machine cycle) and exposes granular information cleanly as sensor attributes.
 - **Intelligent Fault Notifications & Error Handling:** Intercepts appliance error codes and shows persistent Home Assistant notifications with authentic vendor troubleshooting steps
 - **Automated Maintenance Notifications:** Show reminders when check-up, descaling, or filter cleaning are due, provides preparation advice on cycle start, and automatically resets baselines upon completion.
@@ -42,7 +46,8 @@ checks performed on the Candy CBDO485TWME/1-S.
 
 ## 🎛️ Full Control Features
 
-Full Control mode turns the integration into an interactive remote panel for **washing machines**, **washer-dryer combos** and **tumble dryers**, matching and enhancing the official Simply-Fi mobile app experience directly within Home Assistant.
+Full Control adds program controls for compatible washing machines,
+washer-dryers, tumble dryers and dishwashers.
 
 *Washing Machine Example*
 <p float="left">
@@ -52,11 +57,11 @@ Full Control mode turns the integration into an interactive remote panel for **w
 
 ### What it provides
 
-- **Complete Cycle Control:** Select official localized programs, adjust temperature, spin speed, soil level, or drying targets (dryness level, timed drying), and trigger Start, Pause, Resume, Stop, or Cancel Anti-Crease.
+- **Cycle controls:** Select localized programs, change available settings and use the cycle actions supported by the appliance and reported state.
 - **Proactive Maintenance & Diagnostics:** Cycle-based reminders for washing machines (Full Check-up, Limescale cleaning, Filter care), live hardware alerts for tumble dryers (lint filter and water tank full), and electronic self check-up.
 - **Vendor Troubleshooting:** Automatic Home Assistant notifications with authentic step-by-step guidance when the appliance encounters a fault.
 - **Ready-to-Use Dashboards:** Pre-built Lovelace cards using [Mushroom Cards](https://github.com/piitaya/lovelace-mushroom) ready to control your appliance (see [`dashboard/`](dashboard/README.md)).
-- **Smart Safety Gating:** Automatically disables controls when manual or local operation takes precedence.
+- **Remote availability:** The controls use the reported appliance state. Telemetry and command checks vary by family. See [the Remote Control Guide](docs/remote-control.md#telemetry-and-command-failures).
 
 📖 **For detailed instructions, appliance workflows, and safety rules, see the [Remote Control Guide](docs/remote-control.md).**
 
@@ -64,7 +69,7 @@ Full Control mode turns the integration into an interactive remote panel for **w
 ### Key Improvements Over the Official App
 
 - **Direct Dashboard Control:** Monitor and run cycles directly from Home Assistant without opening the mobile app.
-- **Native Polling:** Polling and command settling depend on the appliance. The verified CBDO485TWME/1-S uses a 20-second interval while a cycle is running or a delayed start is pending.
+- **Native Polling:** Polling and command settling depend on the appliance. The verified CBDO485TWME/1-S uses a 20-second interval during running, paused and delayed-start states.
 - **Persistent Error Guidance:** Troubleshooting instructions appear right in Home Assistant and clear automatically once the machine fault is resolved.
 - **Cycle Tracking:** Remaining time is the appliance's estimate. When a firmware rejects a statistics request, Candy can retain the last confirmed counters.
 
@@ -106,15 +111,17 @@ The tables record upstream hardware coverage. For an unlisted appliance or unexp
 ### VZ-Candy development builds
 
 Use a specific commit and a separate Home Assistant instance for initial
-testing. The [Italian guide](docs/VZ-Candy-IT.md#2-installazione-e-aggiornamenti)
-covers backup, manual installation and rollback. VZ-Candy and the upstream
-integration both use the `candy` domain. Select a single source for the code
-and its updates.
+testing. The [distribution guide](docs/distribution.md) covers build identity,
+backup, manual installation and rollback. VZ-Candy and the upstream
+integration both use the `candy` domain and report version `1.8.0` for the
+current development build. Keep the commit and the update source in your
+installation record.
 
 Home Assistant 2026.11 and later use the built-in Marketplace. Earlier
 versions use HACS. The upstream listing installs upstream Candy Simply-Fi.
-See the [migration notes](docs/VZ-Candy-IT.md#validazione-marketplace-e-sicurezza-della-migrazione)
-before switching an existing installation to VZ-Candy.
+Adding the fork as a custom Marketplace repository was verified. Transferring
+an existing upstream installation to the fork through Marketplace is still
+unverified. See the [distribution and migration notes](docs/distribution.md#marketplace-and-hacs).
 
 ## Diagnostics and support
 
