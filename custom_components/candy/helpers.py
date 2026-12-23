@@ -95,12 +95,17 @@ def supports_local_cbdo_compatibility(data: Mapping[str, Any]) -> bool:
     )
 
 
+def matches_cbdo_model(data: Mapping[str, Any]) -> bool:
+    """Match the exact model and interface from appliance metadata."""
+    model = str(data.get(CONF_KEY_DEVICE_MODEL) or "").strip().upper()
+    interface = str(data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper()
+    return model == "CBDO485TWME/1-S" and interface == "3D_DUAL"
+
+
 def is_verified_cbdo_washer(config_entry: ConfigEntry) -> bool:
     """Identify the CBDO485TWME/1-S from cloud metadata or explicit local selection."""
     data = config_entry.data
-    model = str(data.get(CONF_KEY_DEVICE_MODEL) or "").strip().upper()
-    interface = str(data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper()
-    return (model == "CBDO485TWME/1-S" and interface == "3D_DUAL") or (
+    return matches_cbdo_model(data) or (
         supports_local_cbdo_compatibility(data)
         and bool(data.get(CONF_KEY_CBDO485TWME_COMPATIBILITY))
     )

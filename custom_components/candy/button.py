@@ -55,7 +55,6 @@ from .const import (
     CONF_KEY_CHECKUP_LAST_DATE,
     CONF_KEY_CHECKUP_PENDING,
     CONF_KEY_CHECKUP_SCHEDULE,
-    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_DOWNLOADABLE_PROGRAMS,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_MAINTENANCE_ENABLED,
@@ -143,6 +142,7 @@ from .helpers import (
     is_dualtech,
     is_washer_dryer,
     localized_notification_text,
+    matches_cbdo_model,
     remote_control_enabled,
     restore_last_known_statistics,
     supports_remote_pause,
@@ -497,8 +497,10 @@ def _build_dualtech_stop_params(program: int) -> dict[str, int]:
     }
 
 
-class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
+class CandyRemoteButton(CoordinatorEntity, ButtonEntity):
     _attr_has_entity_name = True
+    _appliance_name = "appliance"
+    _allow_cached_stop = False
 
     def __init__(
         self,
@@ -515,23 +517,33 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
     def available(self) -> bool:
         return (
             super().available
+            and self.coordinator.data is not None
             and remote_control_enabled(self.coordinator.data)
             and self._command_ready()
         )
 
     def _command_ready(self) -> bool:
-        return bool(
-            getattr(self.coordinator, "status_fresh", False)
-            and self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-            == 0
-        )
+        pending = self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
+        if self._allow_cached_stop:
+            # Stop can queue behind a statistics read, but not another write.
+            age = getattr(self.coordinator, "status_age", None)
+            statistics_pending = bool(
+                getattr(self.coordinator, "statistics_pending", False)
+            )
+            return (
+                age is not None
+                and age < STATUS_CACHE_MAX_AGE
+                and pending <= int(statistics_pending)
+            )
+        return pending == 0 and bool(getattr(self.coordinator, "status_fresh", False))
 
     async def _send_command_and_refresh(
         self, query_string: str, *, start: bool = False
     ) -> None:
         if not self.available:
             raise HomeAssistantError(
-                "Washer command is unavailable: refresh appliance status and try again"
+                f"{self._appliance_name.capitalize()} command is unavailable: "
+                "refresh appliance status and try again"
             )
         data = self.hass.data[DOMAIN][self.config_id]
         data[DATA_KEY_WRITE_PENDING] = data.get(DATA_KEY_WRITE_PENDING, 0) + 1
@@ -550,12 +562,14 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
         except aiohttp.ClientConnectorError as err:
             await asyncio.sleep(settling_delay)
             raise HomeAssistantError(
-                "Cannot connect to washer. Refresh its status before trying again."
+                f"Cannot connect to {self._appliance_name}. "
+                "Refresh its status before trying again."
             ) from err
         except (TimeoutError, aiohttp.ClientError) as err:
             await asyncio.sleep(settling_delay)
             raise HomeAssistantError(
-                "Washer command not confirmed. Check its status before retrying."
+                f"{self._appliance_name.capitalize()} command not confirmed. "
+                "Check its status before retrying."
             ) from err
         except Exception:
             await asyncio.sleep(settling_delay)
@@ -564,6 +578,10 @@ class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
             data[DATA_KEY_WRITE_PENDING] -= 1
             if data[DATA_KEY_WRITE_PENDING] == 0:
                 await self.coordinator.async_request_refresh()
+
+
+class CandyWashButtonBase(CandyRemoteButton):
+    _appliance_name = "washer"
 
     def _record_checkup_pending(self) -> None:
         new_data = dict(self.config_entry.data)
@@ -848,12 +866,10 @@ class WashStartButton(CandyWashButtonBase):
             brand = self.config_entry.data.get(CONF_KEY_BRAND, "candy")
             is_hoover = str(brand).lower() == "hoover"
             is_wd = is_washer_dryer(self.config_entry, self._programs)
-            device_model = self.config_entry.data.get(CONF_KEY_DEVICE_MODEL, "")
             # Use Dry for automatic and timed drying targets in combined
             # cycles on this model.
             use_combined_dry_parameter = (
-                interface_type.strip().upper() == "3D_DUAL"
-                and str(device_model).strip().upper() == "CBDO485TWME/1-S"
+                matches_cbdo_model(self.config_entry.data)
                 and program_type == PROGRAM_TYPE_WASH_AND_DRY
                 and program.is_wash_and_dry
                 and dry in (1, 2, 3, 5, 6, 7, 8)
@@ -1066,6 +1082,7 @@ class WashGoodNightResumeButton(CandyWashButtonBase):
 
 class WashStopButton(CandyWashButtonBase):
     _attr_translation_key = "wash_stop_button"
+    _allow_cached_stop = True
 
     @property
     def unique_id(self) -> str:
@@ -1081,20 +1098,6 @@ class WashStopButton(CandyWashButtonBase):
             return False
         status = cast(WashingMachineStatus, self.coordinator.data)
         return status.machine_state not in {MachineState.IDLE, MachineState.OFF}
-
-    def _command_ready(self) -> bool:
-        # Stop may queue behind a statistics read on the client lock. A different
-        # write or a fully expired status still blocks a remote Stop.
-        age = getattr(self.coordinator, "status_age", None)
-        statistics_pending = bool(
-            getattr(self.coordinator, "statistics_pending", False)
-        )
-        pending = self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-        return (
-            age is not None
-            and age < STATUS_CACHE_MAX_AGE
-            and pending <= int(statistics_pending)
-        )
 
     async def async_press(self) -> None:
         status = cast(WashingMachineStatus, self.coordinator.data)
@@ -1221,46 +1224,8 @@ class WashLimescaleCleanButton(CandyWashButtonBase):
         )
 
 
-class CandyDryerButtonBase(CoordinatorEntity, ButtonEntity):
-    _attr_has_entity_name = True
-
-    def __init__(
-        self,
-        coordinator: DataUpdateCoordinator,
-        config_entry: ConfigEntry,
-        client: CandyClient,
-    ) -> None:
-        super().__init__(coordinator)
-        self.config_entry = config_entry
-        self.config_id = config_entry.entry_id
-        self._client = client
-
-    @property
-    def available(self) -> bool:
-        return (
-            super().available
-            and self.coordinator.data is not None
-            and self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-            == 0
-            and remote_control_enabled(self.coordinator.data)
-        )
-
-    async def _send_command_and_refresh(self, query_string: str) -> None:
-        data = self.hass.data[DOMAIN][self.config_id]
-        data[DATA_KEY_WRITE_PENDING] = data.get(DATA_KEY_WRITE_PENDING, 0) + 1
-        self.coordinator.async_update_listeners()
-        interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
-        settling_delay = command_settling_delay(interface_type)
-        try:
-            await self._client.send_command(query_string)
-            await asyncio.sleep(settling_delay)
-        except Exception:
-            await asyncio.sleep(settling_delay)
-            raise
-        finally:
-            data[DATA_KEY_WRITE_PENDING] -= 1
-            if data[DATA_KEY_WRITE_PENDING] == 0:
-                await self.coordinator.async_request_refresh()
+class CandyDryerButtonBase(CandyRemoteButton):
+    _appliance_name = "dryer"
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -1417,6 +1382,7 @@ class CandyDryerStartButton(CandyDryerButtonBase):
 class CandyDryerStopButton(CandyDryerButtonBase):
     _attr_translation_key = "dryer_stop_button"
     _attr_icon = "mdi:stop-circle-outline"
+    _allow_cached_stop = True
 
     @property
     def unique_id(self) -> str:
@@ -1557,19 +1523,8 @@ class CandyDryerResetWarningsButton(CandyDryerButtonBase):
         await self._send_command_and_refresh(urlencode(params, quote_via=quote))
 
 
-class CandyDishwasherButtonBase(CoordinatorEntity, ButtonEntity):
-    _attr_has_entity_name = True
-
-    def __init__(
-        self,
-        coordinator: DataUpdateCoordinator,
-        config_entry: ConfigEntry,
-        client: CandyClient,
-    ) -> None:
-        super().__init__(coordinator)
-        self.config_entry = config_entry
-        self.config_id = config_entry.entry_id
-        self._client = client
+class CandyDishwasherButtonBase(CandyRemoteButton):
+    _appliance_name = "dishwasher"
 
     @property
     def status(self) -> DishwasherStatus:
@@ -1577,30 +1532,7 @@ class CandyDishwasherButtonBase(CoordinatorEntity, ButtonEntity):
 
     @property
     def available(self) -> bool:
-        return (
-            super().available
-            and self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-            == 0
-            and remote_control_enabled(self.coordinator.data)
-            and self.status.machine_state != MachineState.OFF
-        )
-
-    async def _send_command_and_refresh(self, query_string: str) -> None:
-        data = self.hass.data[DOMAIN][self.config_id]
-        data[DATA_KEY_WRITE_PENDING] = data.get(DATA_KEY_WRITE_PENDING, 0) + 1
-        self.coordinator.async_update_listeners()
-        interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
-        settling_delay = command_settling_delay(interface_type)
-        try:
-            await self._client.send_command(query_string)
-            await asyncio.sleep(settling_delay)
-        except Exception:
-            await asyncio.sleep(settling_delay)
-            raise
-        finally:
-            data[DATA_KEY_WRITE_PENDING] -= 1
-            if data[DATA_KEY_WRITE_PENDING] == 0:
-                await self.coordinator.async_request_refresh()
+        return super().available and self.status.machine_state != MachineState.OFF
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -1766,6 +1698,7 @@ class CandyDishwasherStartButton(CandyDishwasherButtonBase):
 class CandyDishwasherStopButton(CandyDishwasherButtonBase):
     _attr_translation_key = "dishwasher_stop_button"
     _attr_icon = "mdi:stop-circle-outline"
+    _allow_cached_stop = True
 
     @property
     def unique_id(self) -> str:
