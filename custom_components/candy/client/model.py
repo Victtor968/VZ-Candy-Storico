@@ -169,12 +169,17 @@ class WashingMachineStatus:
         remaining_time_in_minutes: bool = False,
         delay_in_hours: bool = False,
     ):
+        machine_state = MachineState.from_code(int(json["MachMd"]))
         delay = int(json["DelVal"]) if "DelVal" in json else None
         if delay is not None and delay_in_hours:
-            delay *= 60
+            if delay == 255 and machine_state == MachineState.IDLE:
+                # The CBDO reports an unset delay as 255 while idle.
+                delay = 0
+            else:
+                delay *= 60
 
         return cls(
-            machine_state=MachineState.from_code(int(json["MachMd"])),
+            machine_state=machine_state,
             program_state=WashProgramState.from_code(int(json["PrPh"])),
             program=int(json["Pr"]) if "Pr" in json else int(json["PrNm"]),
             program_code=int(json["PrCode"]) if "PrCode" in json else None,

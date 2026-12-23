@@ -1337,9 +1337,14 @@ async def test_cbdo_programmed_delay_anchors_start_and_uses_reported_duration(
         await hass.async_block_till_done()
     assert_schedule("2026-12-23T12:46:00+00:00", "131", "2026-12-23T14:57:00+00:00")
 
-    with patch.object(client, "fetch_raw_status", return_value=json.loads(_IDLE_JSON)):
+    cancelled = json.loads(_IDLE_JSON)
+    cancelled["statusLavatrice"]["DelVal"] = "255"
+    with patch.object(client, "fetch_raw_status", return_value=cancelled):
         await coordinator.async_refresh()
         await hass.async_block_till_done()
+    delay = _state(hass, entry, "sensor", UNIQUE_ID_WASH_DELAY)
+    assert delay is not None
+    assert delay.state == "0"
     start = _state(hass, entry, "sensor", UNIQUE_ID_WASH_SCHEDULED_START)
     assert start is not None
     assert start.state == "unavailable"
