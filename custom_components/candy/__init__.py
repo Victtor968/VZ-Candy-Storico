@@ -8,7 +8,6 @@ import copy
 from datetime import timedelta
 import json
 import logging
-from time import monotonic
 from typing import Any, cast
 from urllib.parse import quote, urlencode
 
@@ -128,7 +127,6 @@ from .const import (
     UNIQUE_ID_WINE_COOLER,
 )
 from .coordinator import (
-    STATUS_CACHE_MAX_AGE,
     CandyDataUpdateCoordinator,
     CandyDishwasherStatisticsCoordinator,
     CandyWashingStatisticsCoordinator,
@@ -142,6 +140,8 @@ from .helpers import (
     restore_last_known_statistics as _restore_last_known_statistics,
 )
 from .model_profiles import DEFAULT_WASHER_PROFILE, washer_model_profile
+from .statistics import async_update_checkup_baseline
+from .telemetry import TransientStatusWindow, active_poll_interval
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -416,10 +416,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         )
 
     consecutive_timeouts = 0
-    first_no_get: float | None = None
+    transient_status_window = TransientStatusWindow()
 
     async def update_status():
-        nonlocal last_known_status, consecutive_timeouts, first_no_get
+        nonlocal last_known_status, consecutive_timeouts
         # Inhibit coordinator poll while write operation or post-command settling delay is active
         entry_data_dict = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
         if entry_data_dict.get(DATA_KEY_WRITE_PENDING, 0) > 0:
@@ -449,20 +449,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 _LOGGER.debug("Fetched appliance status (%s)", type(status).__name__)
                 last_known_status = status
                 consecutive_timeouts = 0
-                first_no_get = None
-                coordinator.update_interval = SCAN_INTERVAL_ACTIVE
-                if (
-                    profile.active_poll_interval is not None
-                    and isinstance(status, WashingMachineStatus)
-                    and status.machine_state
-                    in {
-                        MachineState.RUNNING,
-                        MachineState.PAUSED,
-                        MachineState.DELAYED_START_SELECTION,
-                        MachineState.DELAYED_START_PROGRAMMED,
-                    }
-                ):
-                    coordinator.update_interval = profile.active_poll_interval
+                transient_status_window.reset()
+                coordinator.update_interval = active_poll_interval(
+                    profile, status, SCAN_INTERVAL_ACTIVE
+                )
                 coordinator.sync_autodose_state(status)
                 return status
         except CandyStatusNotReady as err:
@@ -470,14 +460,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             # A reply proves that the appliance is reachable, not that it is
             # off or that the cached telemetry is current.
             consecutive_timeouts = 0
-            now = monotonic()
-            if first_no_get is None:
-                first_no_get = now
-            age = coordinator.status_age
-            if age is None:
-                # A restored offline status has no confirmed read timestamp.
-                age = now - first_no_get
-            if last_known_status is not None and age < STATUS_CACHE_MAX_AGE:
+            cache_valid = transient_status_window.can_reuse(coordinator.status_age)
+            if last_known_status is not None and cache_valid:
                 return last_known_status
             last_known_status = None
             raise UpdateFailed(str(err)) from err
@@ -1256,25 +1240,9 @@ def _register_full_checkup_listener(
                     # and the actual statistics refresh before using its data.
                     if reset_task is not None:
                         await reset_task
-                    confirmed = await stats_coordinator.async_refresh_confirmed()
-                    total = confirmed.total_cycles if confirmed is not None else None
-
-                    current_baseline = config_entry.data.get(
-                        CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
+                    await async_update_checkup_baseline(
+                        hass, config_entry, stats_coordinator, _LOGGER
                     )
-                    if total is not None and total > 0 and total >= current_baseline:
-                        new_entry_data = dict(config_entry.data)
-                        new_entry_data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] = total
-                        hass.config_entries.async_update_entry(
-                            config_entry, data=new_entry_data
-                        )
-                        stats_coordinator.async_update_listeners()
-                    elif total is not None and total < current_baseline:
-                        _LOGGER.warning(
-                            "Ignoring cycle count %s lower than current baseline %s",
-                            total,
-                            current_baseline,
-                        )
 
                 config_entry.async_create_task(
                     hass,
@@ -1871,33 +1839,9 @@ def _register_dishwasher_checkup_listener(
                             )
 
                     if stats_coordinator is not None:
-                        confirmed = await stats_coordinator.async_refresh_confirmed()
-                        total = (
-                            confirmed.total_cycles if confirmed is not None else None
+                        await async_update_checkup_baseline(
+                            hass, config_entry, stats_coordinator, _LOGGER
                         )
-
-                        current_baseline = config_entry.data.get(
-                            CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
-                        )
-                        if (
-                            total is not None
-                            and total > 0
-                            and total >= current_baseline
-                        ):
-                            new_entry_data = dict(config_entry.data)
-                            new_entry_data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] = (
-                                total
-                            )
-                            hass.config_entries.async_update_entry(
-                                config_entry, data=new_entry_data
-                            )
-                            stats_coordinator.async_update_listeners()
-                        elif total is not None and total < current_baseline:
-                            _LOGGER.warning(
-                                "Ignoring cycle count %s lower than current baseline %s",
-                                total,
-                                current_baseline,
-                            )
 
                 config_entry.async_create_background_task(
                     hass,

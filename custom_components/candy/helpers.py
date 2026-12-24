@@ -6,12 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import (
-    device_registry as dr,
-    entity_registry as er,
-    restore_state,
-)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 
 from .client import is_legacy_dishwasher, is_modern_dishwasher, parse_wash_programs
@@ -56,6 +52,7 @@ from .const import (
     UNIQUE_ID_WASH_TOTAL_CYCLES,
     VALUE_TO_DRY_TARGET,
 )
+from .statistics import last_counter_state as _last_counter_state
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -198,16 +195,16 @@ def wash_device_name(config_entry: ConfigEntry) -> str:
 
 
 def wash_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    return device_info_for(
+    return _device_info(
         config_entry, wash_device_name(config_entry), SUGGESTED_AREA_BATHROOM
     )
 
 
 def dishwasher_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    return device_info_for(config_entry, DEVICE_NAME_DISHWASHER, SUGGESTED_AREA_KITCHEN)
+    return _device_info(config_entry, DEVICE_NAME_DISHWASHER, SUGGESTED_AREA_KITCHEN)
 
 
-def device_info_for(
+def _device_info(
     config_entry: ConfigEntry, name: str, suggested_area: str
 ) -> DeviceInfo:
     """Build DeviceInfo without deprecated mapping access."""
@@ -236,10 +233,11 @@ def device_info_for(
     )
 
 
+device_info_for = _device_info
+
+
 def dryer_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    return device_info_for(
-        config_entry, DEVICE_NAME_TUMBLE_DRYER, SUGGESTED_AREA_BATHROOM
-    )
+    return _device_info(config_entry, DEVICE_NAME_TUMBLE_DRYER, SUGGESTED_AREA_BATHROOM)
 
 
 def get_appliance_error_notification_strings(
@@ -435,25 +433,6 @@ def find_dishwasher_program(
             or str(p.cycle_id) == program_identifier.lstrip("P").rstrip("+-")
         ):
             return p
-    return None
-
-
-def _last_counter_state(hass: HomeAssistant, entity_id: str) -> State | None:
-    """Prefer a live counter, then use the RestoreSensor data saved by HA."""
-    state = hass.states.get(entity_id)
-    if state is not None and state.state.isdecimal():
-        return state
-
-    restore_data = restore_state.async_get(hass)
-    if (
-        get_stored_state := getattr(restore_data, "async_get_stored_state", None)
-    ) is None:
-        # Older Core versions indexed stored states directly by entity ID.
-        stored = getattr(restore_data, "last_states", {}).get(entity_id)
-    else:
-        stored = get_stored_state(entity_id)
-    if stored is not None and stored.state.state.isdecimal():
-        return stored.state
     return None
 
 

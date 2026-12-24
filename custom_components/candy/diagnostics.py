@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
 from dataclasses import asdict, is_dataclass
-import re
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
@@ -22,6 +19,7 @@ from .const import (
     DATA_KEY_STATS_COORDINATOR,
     DOMAIN,
 )
+from .diagnostics_privacy import EXTRA_PRIVATE_KEYS, redact_data, sanitize_endpoints
 from .dissector import dissect_telemetry
 
 TO_REDACT = {
@@ -30,78 +28,34 @@ TO_REDACT = {
     CONF_KEY_MAC_ADDRESS,
     CONF_KEY_SERIAL_NUMBER,
     # Network and credential fields in raw endpoints
-    "access_token",
-    "authorization",
-    "email",
-    "refresh_token",
-    "token",
-    "username",
     "password",
+    "PASSWORD",
     "passphrase",
     "pwd",
     "key",
     "encryption_key",
-    "encrypt_key",
+    "ENCRYPT_KEY",
     "ssid",
+    "SSID",
     "bssid",
+    "BSSID",
     "mac",
+    "MAC",
     "macaddr",
     "mac_address",
     "ip",
+    "IP",
     "ipaddr",
     "ip_address",
     "gateway",
     "netmask",
     "dns",
     "serial",
+    "SERIAL",
     "serial_number",
     "sn",
-}
-
-
-def _sensitive_keys(data: Any) -> Iterator[str]:
-    """Find the spelling used for private fields in registries and wire replies."""
-    if isinstance(data, Mapping):
-        for key, value in data.items():
-            if isinstance(key, str) and key.casefold() in TO_REDACT:
-                yield key
-            else:
-                yield from _sensitive_keys(value)
-    elif isinstance(data, (list, tuple)):
-        for value in data:
-            yield from _sensitive_keys(value)
-
-
-def _redact(data: dict[str, Any]) -> dict[str, Any]:
-    return async_redact_data(data, set(_sensitive_keys(data)))
-
-
-# Only locally generated, fixed diagnostic descriptions are kept verbatim.
-_SAFE_ENDPOINT_MESSAGES = {
-    "Skipped: device is unreachable",
-    "Statistics counters not supported for legacy dishwashers",
-    "Statistics counters not supported for this dishwasher interface",
-    "Statistics counters not supported for this appliance family",
-}
-
-
-def _sanitize_wire_values(data: Any) -> Any:
-    """Keep register structure and numeric/protocol values, redact free text."""
-    if isinstance(data, dict):
-        return {key: _sanitize_wire_values(value) for key, value in data.items()}
-    if isinstance(data, list):
-        return [_sanitize_wire_values(value) for value in data]
-    if (
-        isinstance(data, str)
-        and data not in _SAFE_ENDPOINT_MESSAGES
-        and not re.fullmatch(
-            r"(?:-?\d+(?:\.\d+)?|P\d+[+-]?|E\d+|p|m|SUCCESS|ERROR|NO GET|true|false|on|off|\*\*REDACTED\*\*)",
-            data,
-            flags=re.IGNORECASE,
-        )
-    ):
-        return "**REDACTED**"
-    return data
+    "SN",
+} | EXTRA_PRIVATE_KEYS
 
 
 def _serialize_data(data: Any) -> Any:
@@ -138,10 +92,7 @@ async def async_get_config_entry_diagnostics(
 
     # 2. Perform deep telemetry dissection if read payload is present
     # Decoded registers also carry copies of values from the original payload.
-    endpoints = _redact(endpoints)
-    for endpoint, payload in endpoints.items():
-        if isinstance(payload, (dict, list)):
-            endpoints[endpoint] = _sanitize_wire_values(payload)
+    endpoints = sanitize_endpoints(endpoints, TO_REDACT)
     read_payload = endpoints.get("http-read.json")
     if (
         isinstance(read_payload, dict)
@@ -207,4 +158,4 @@ async def async_get_config_entry_diagnostics(
         "dissection": dissection,
     }
 
-    return _redact(diag_data)
+    return redact_data(diag_data, TO_REDACT)

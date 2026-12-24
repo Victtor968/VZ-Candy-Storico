@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 import logging
 import time
@@ -15,16 +14,23 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .client import CandyClient
-from .client.model import (
-    DishwasherStatistics,
-    MachineState,
-    WashingMachineStatistics,
-    WashingMachineStatus,
-)
+from .client.model import MachineState, WashingMachineStatus
 from .helpers import remote_control_enabled
+from .statistics import (
+    CandyDishwasherStatisticsCoordinator,
+    CandyStatisticsCoordinator,
+    CandyWashingStatisticsCoordinator,
+)
+from .telemetry import COMMAND_STATUS_MAX_AGE, STATUS_CACHE_MAX_AGE
 
-COMMAND_STATUS_MAX_AGE = 90
-STATUS_CACHE_MAX_AGE = 360
+__all__ = [
+    "COMMAND_STATUS_MAX_AGE",
+    "STATUS_CACHE_MAX_AGE",
+    "CandyDataUpdateCoordinator",
+    "CandyDishwasherStatisticsCoordinator",
+    "CandyStatisticsCoordinator",
+    "CandyWashingStatisticsCoordinator",
+]
 
 
 class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
@@ -174,81 +180,3 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
                     bool(prior_soft) if prior_soft is not None else None
                 )
                 raise
-
-
-class CandyStatisticsCoordinator[StatisticsT](DataUpdateCoordinator[StatisticsT]):
-    """Distinguish a fresh read from cached data, including concurrent refreshes."""
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        logger: logging.Logger,
-        name: str,
-        update_interval: timedelta,
-        update_method: Callable[[], Any],
-    ) -> None:
-        super().__init__(
-            hass,
-            logger,
-            name=name,
-            update_interval=update_interval,
-            update_method=update_method,
-        )
-        self._confirmed_read: ContextVar[list[StatisticsT] | None] = ContextVar(
-            "candy_confirmed_statistics", default=None
-        )
-
-    def confirm_statistics_read(self, statistics: StatisticsT) -> None:
-        """Associate validated counters with the refresh that requested them."""
-        if (confirmed := self._confirmed_read.get()) is not None:
-            confirmed.append(statistics)
-
-    async def async_refresh_confirmed(self) -> StatisticsT | None:
-        """Return counters confirmed within this refresh, even if another poll overlaps."""
-        confirmed: list[StatisticsT] = []
-        token = self._confirmed_read.set(confirmed)
-        try:
-            await self.async_refresh()
-        finally:
-            self._confirmed_read.reset(token)
-        return confirmed[-1] if confirmed and self.last_update_success else None
-
-
-class CandyWashingStatisticsCoordinator(
-    CandyStatisticsCoordinator[WashingMachineStatistics | None]
-):
-    """Coalesce concurrent explicit statistics requests and await the fresh read."""
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        logger: logging.Logger,
-        name: str,
-        update_interval: timedelta,
-        update_method: Callable[[], Any],
-    ) -> None:
-        super().__init__(hass, logger, name, update_interval, update_method)
-        self._request_lock = asyncio.Lock()
-        self._refresh_generation = 0
-        self.statistics_prepare_rejected = False
-
-    async def async_request_refresh(self) -> None:
-        """Wait for a refresh instead of reading stale data after debouncing."""
-        generation = self._refresh_generation
-        async with self._request_lock:
-            if generation == self._refresh_generation:
-                await self.async_refresh()
-                self._refresh_generation += 1
-
-    async def async_refresh_confirmed(self) -> WashingMachineStatistics | None:
-        """Start a new read after any previous explicit statistics request."""
-        async with self._request_lock:
-            confirmed = await super().async_refresh_confirmed()
-            self._refresh_generation += 1
-            return confirmed
-
-
-class CandyDishwasherStatisticsCoordinator(
-    CandyStatisticsCoordinator[DishwasherStatistics]
-):
-    """Statistics for a dishwasher, including confirmation of live reads."""

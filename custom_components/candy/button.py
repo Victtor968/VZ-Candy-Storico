@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-import asyncio
+import asyncio  # noqa: F401 - Preserve the existing platform-level asyncio reference.
 from datetime import datetime, timedelta
 from typing import cast
 from urllib.parse import quote, urlencode
 
-import aiohttp
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.persistent_notification import (
     async_create as pn_async_create,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import (
@@ -23,7 +21,6 @@ from homeassistant.util import dt as dt_util
 
 from .client import (
     CandyClient,
-    CandyCommandRejected,
     DishwasherProgram,
     DownloadableProgram,
     TumbleDryerProgram,
@@ -69,7 +66,6 @@ from .const import (
     DATA_KEY_CLIENT,
     DATA_KEY_COORDINATOR,
     DATA_KEY_STATS_COORDINATOR,
-    DATA_KEY_WRITE_PENDING,
     DEFAULT_DISHWASHER_PROGRAMS,
     DISHWASHER_PROGRAM_PANEL,
     DISHWASHER_PROGRAMS,
@@ -132,9 +128,7 @@ from .const import (
     UNIQUE_ID_WASH_TEMP_SELECT,
     WASH_OPTIONS,
 )
-from .coordinator import STATUS_CACHE_MAX_AGE
 from .helpers import (
-    command_settling_delay,
     dishwasher_device_info,
     dry_target_value_for_interface,
     dryer_device_info,
@@ -142,12 +136,12 @@ from .helpers import (
     is_dualtech,
     is_washer_dryer,
     localized_notification_text,
-    remote_control_enabled,
     restore_last_known_statistics,
     supports_remote_pause,
     wash_device_info,
 )
 from .model_profiles import washer_model_profile
+from .remote_button import CandyRemoteButton
 
 
 def _should_send_checkup(config_entry: ConfigEntry, now: datetime) -> int:
@@ -495,103 +489,6 @@ def _build_dualtech_stop_params(program: int) -> dict[str, int]:
         "DelMd": 0,
         "PrNm": program,
     }
-
-
-class CandyRemoteButton(CoordinatorEntity, ButtonEntity):
-    _attr_has_entity_name = True
-    _appliance_name = "appliance"
-    _allow_cached_stop = False
-
-    def __init__(
-        self,
-        coordinator: DataUpdateCoordinator,
-        config_entry: ConfigEntry,
-        client: CandyClient,
-    ) -> None:
-        super().__init__(coordinator)
-        self.config_entry = config_entry
-        self.config_id = config_entry.entry_id
-        self._client = client
-        self._validating_transport = False
-
-    @property
-    def available(self) -> bool:
-        return (
-            super().available
-            and self.coordinator.data is not None
-            and remote_control_enabled(self.coordinator.data)
-            and self._command_ready()
-        )
-
-    def _command_ready(self) -> bool:
-        pending = self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-        if self._validating_transport:
-            pending -= 1  # The current command already owns one pending slot.
-        if self._allow_cached_stop:
-            # Stop can queue behind a statistics read, but not another write.
-            age = getattr(self.coordinator, "status_age", None)
-            statistics_pending = bool(
-                getattr(self.coordinator, "statistics_pending", False)
-            )
-            return (
-                age is not None
-                and age < STATUS_CACHE_MAX_AGE
-                and pending <= int(statistics_pending)
-            )
-        return pending == 0 and bool(getattr(self.coordinator, "status_fresh", False))
-
-    def _require_available(self) -> None:
-        if not self.available:
-            raise HomeAssistantError(
-                f"{self._appliance_name.capitalize()} command is unavailable: "
-                "refresh appliance status and try again"
-            )
-
-    def _validate_queued_command(self) -> None:
-        self._validating_transport = True
-        try:
-            self._require_available()
-        finally:
-            self._validating_transport = False
-
-    async def _send_command_and_refresh(
-        self, query_string: str, *, start: bool = False
-    ) -> None:
-        self._require_available()
-        data = self.hass.data[DOMAIN][self.config_id]
-        data[DATA_KEY_WRITE_PENDING] = data.get(DATA_KEY_WRITE_PENDING, 0) + 1
-        self.coordinator.async_update_listeners()
-        interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
-        settling_delay = command_settling_delay(interface_type)
-        try:
-            with self._client.command_guard(self._validate_queued_command):
-                if start:
-                    await self._client.send_washer_start(query_string)
-                else:
-                    await self._client.send_command(query_string)
-            await asyncio.sleep(settling_delay)
-        except CandyCommandRejected as err:
-            await asyncio.sleep(settling_delay)
-            raise HomeAssistantError(str(err)) from err
-        except aiohttp.ClientConnectorError as err:
-            await asyncio.sleep(settling_delay)
-            raise HomeAssistantError(
-                f"Cannot connect to {self._appliance_name}. "
-                "Refresh its status before trying again."
-            ) from err
-        except (TimeoutError, aiohttp.ClientError) as err:
-            await asyncio.sleep(settling_delay)
-            raise HomeAssistantError(
-                f"{self._appliance_name.capitalize()} command not confirmed. "
-                "Check its status before retrying."
-            ) from err
-        except Exception:
-            await asyncio.sleep(settling_delay)
-            raise
-        finally:
-            data[DATA_KEY_WRITE_PENDING] -= 1
-            if data[DATA_KEY_WRITE_PENDING] == 0:
-                await self.coordinator.async_request_refresh()
 
 
 class CandyWashButtonBase(CandyRemoteButton):

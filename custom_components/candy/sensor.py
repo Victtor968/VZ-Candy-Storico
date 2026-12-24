@@ -180,6 +180,7 @@ from .helpers import (
     wash_device_name,
 )
 from .model_profiles import WasherModelProfile, washer_model_profile
+from .telemetry import confirmed_telemetry_attributes, washer_phase_attributes
 
 
 async def async_setup_entry(
@@ -491,16 +492,15 @@ class CandyWashingMachineSensor(CandyBaseSensor):
     def extra_state_attributes(self) -> Mapping[str, Any]:
         status = cast(WashingMachineStatus, self.coordinator.data)
 
-        last_read = getattr(self.coordinator, "last_successful_read", None)
-        statistics_pending = getattr(self.coordinator, "statistics_pending", False)
-        command_pending = bool(
-            self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-        )
         attributes: dict[str, Any] = {
-            "last_successful_read": last_read.isoformat() if last_read else None,
-            "telemetry_confirmed": getattr(self.coordinator, "status_fresh", False),
-            "statistics_pending": statistics_pending,
-            "command_pending": command_pending and not statistics_pending,
+            **confirmed_telemetry_attributes(
+                self.coordinator,
+                bool(
+                    self.hass.data[DOMAIN][self.config_id].get(
+                        DATA_KEY_WRITE_PENDING, 0
+                    )
+                ),
+            ),
             "program": status.program,
             "temperature": status.temp,
             "spin_speed": status.spin_speed,
@@ -654,18 +654,10 @@ class CandyWashCycleStatusSensor(CandyBaseSensor):
 
     @property
     def extra_state_attributes(self) -> Mapping[str, Any]:
-        if not self._washer_profile.flag_unverified_phase:
-            return {}
-        status = cast(WashingMachineStatus | None, self.coordinator.data)
-        if status is None:
-            return {"physical_phase_reliable": False}
-        # This model reported PrPh=2 (Wash) during confirmed physical
-        # centrifugation. Keep the vendor's state for existing automations,
-        # but distinguish it from a physically verified phase.
-        return {
-            "firmware_phase_code": status.program_state.code,
-            "physical_phase_reliable": False,
-        }
+        return washer_phase_attributes(
+            self._washer_profile,
+            cast(WashingMachineStatus | None, self.coordinator.data),
+        )
 
     @property
     def icon(self) -> str:

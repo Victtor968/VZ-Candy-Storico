@@ -6,11 +6,8 @@ import json
 from json import JSONDecodeError
 import logging
 from pathlib import Path
-import re
 from time import monotonic
 from typing import Any
-from urllib.parse import parse_qsl
-from uuid import uuid4
 
 import aiohttp
 from aiohttp import ClientSession
@@ -51,38 +48,17 @@ from .model import (
     WineCoolerStatus,
     load_downloadable_programs as load_downloadable_programs,
 )
+from .responses import (
+    CandyCommandHTTPError as CandyCommandHTTPError,
+    CandyCommandRejected as CandyCommandRejected,
+    CandyStatisticsNotReady as CandyStatisticsNotReady,
+    CandyStatisticsPrepareRejected as CandyStatisticsPrepareRejected,
+    CandyStatusNotReady as CandyStatusNotReady,
+    validate_write_response,
+)
+from .washer_start_diagnostics import WasherStartDiagnostics
 
 _LOGGER = logging.getLogger(__name__)
-_WASHER_START_LOGGER = logging.getLogger("custom_components.candy.washer_start")
-_WASHER_START_DIAGNOSTIC_WINDOW = 120
-
-
-class CandyCommandRejected(aiohttp.ClientError):
-    """The appliance explicitly rejected a write command."""
-
-    def __init__(self, response: str) -> None:
-        self.response = response
-        super().__init__(f"Appliance rejected the write command: {response}")
-
-
-class CandyCommandHTTPError(ValueError):
-    """The write endpoint returned an unsuccessful HTTP status."""
-
-    def __init__(self, status: int) -> None:
-        self.status = status
-        super().__init__(f"Write command failed (HTTP {status})")
-
-
-class CandyStatusNotReady(aiohttp.ClientError):
-    """The appliance replied but did not yet provide telemetry."""
-
-
-class CandyStatisticsNotReady(aiohttp.ClientError):
-    """The statistics endpoint replied without providing counters."""
-
-
-class CandyStatisticsPrepareRejected(Exception):
-    """The statistics preparation request was explicitly rejected."""
 
 
 _raw_parent_map = json.loads(
@@ -210,7 +186,7 @@ class CandyClient:
         self._command_guard: ContextVar[Callable[[], None] | None] = ContextVar(
             "candy_command_guard", default=None
         )
-        self._pending_washer_start: tuple[str, float] | None = None
+        self._washer_start_diagnostics = WasherStartDiagnostics()
 
     @backoff.on_exception(
         backoff.expo, aiohttp.ClientError, max_tries=3, logger=__name__
@@ -267,31 +243,13 @@ class CandyClient:
         """Fetch raw JSON telemetry payload from /http-read.json."""
         url = _status_url(self.device_ip, self.use_encryption)
         payload = await self._fetch_and_decode_endpoint(url)
-        pending = self._pending_washer_start
-        if pending is not None and isinstance(payload, dict):
-            self._observe_first_dry_target(payload, pending)
+        self._washer_start_diagnostics.observe(payload, monotonic)
         return payload
 
-    def _observe_first_dry_target(
-        self, payload: dict[str, Any], pending: tuple[str, float]
-    ) -> None:
-        """Capture a single DryT from genuine post-command washer telemetry."""
-        attempt, expires = pending
-        washer_status = payload.get("statusLavatrice")
-        if monotonic() >= expires:
-            value = "not_observed"
-        elif not isinstance(washer_status, dict) or "DryT" not in washer_status:
-            return
-        else:
-            raw = washer_status["DryT"]
-            if raw is None:
-                value = "null"
-            else:
-                value = str(raw).strip()
-                if not re.fullmatch(r"[0-9]{1,3}", value):
-                    value = "invalid"
-        self._pending_washer_start = None
-        _WASHER_START_LOGGER.debug("Washer start id=%s first_DryT=%s", attempt, value)
+    @property
+    def _pending_washer_start(self) -> tuple[str, float] | None:
+        """Expose the pending diagnostic attempt for existing local callers."""
+        return self._washer_start_diagnostics.pending
 
     async def _fetch_legacy_raw_statistics(self) -> dict[str, Any]:
         """Fetch statistics via legacy prepareStatistics -> getStatistics handshake atomically."""
@@ -460,48 +418,9 @@ class CandyClient:
 
     async def send_washer_start(self, query_string: str) -> None:
         """Send a start command with optional, scoped diagnostic logging."""
-        if not _WASHER_START_LOGGER.isEnabledFor(logging.DEBUG):
-            await self.send_command(query_string)
-            return
-        if self._pending_washer_start is not None:
-            previous, _ = self._pending_washer_start
-            self._pending_washer_start = None
-            _WASHER_START_LOGGER.debug(
-                "Washer start id=%s first_DryT=not_observed", previous
-            )
-
-        attempt = uuid4().hex
-        params = dict(parse_qsl(query_string))
-        outcome = "http_200_without_rejection"
-        try:
-            await self.send_command(query_string)
-        except CandyCommandRejected as err:
-            outcome = f"firmware_rejected:{err.response}"
-            raise
-        except CandyCommandHTTPError as err:
-            outcome = f"http_error:{err.status}"
-            raise
-        except asyncio.CancelledError:
-            outcome = "cancelled"
-            raise
-        except Exception as err:
-            # Exception messages can contain endpoint URLs or response bodies.
-            outcome = f"error:{type(err).__name__}"
-            raise
-        finally:
-            _WASHER_START_LOGGER.debug(
-                "Washer start id=%s PrNm=%s Option=%s Dry=%s outcome=%s",
-                attempt,
-                params.get("PrNm", "-"),
-                params.get("Option", "-"),
-                params.get("Dry", "-"),
-                outcome,
-            )
-            if outcome != "cancelled":
-                self._pending_washer_start = (
-                    attempt,
-                    monotonic() + _WASHER_START_DIAGNOSTIC_WINDOW,
-                )
+        await self._washer_start_diagnostics.send(
+            query_string, self.send_command, monotonic
+        )
 
     @contextmanager
     def command_guard(self, validate: Callable[[], None]) -> Generator[None]:
@@ -537,19 +456,7 @@ class CandyClient:
                 if resp.status != 200:
                     raise CandyCommandHTTPError(resp.status)
 
-            response = text.strip().strip("\x00").strip()
-            if not response:
-                return
-            try:
-                reply = self._decode_response_payload(response)
-            except ValueError:
-                # Legacy firmware can return a plain-text acknowledgement.
-                pass
-            else:
-                if isinstance(reply, dict):
-                    response = reply.get("response")
-            if response in ("ERROR", "NO GET"):
-                raise CandyCommandRejected(response)
+            validate_write_response(text, self._decode_response_payload)
 
     async def set_autodose(self, detergent_on: bool, softener_on: bool) -> None:
         """Send command to configure auto-dose for detergent and softener."""
