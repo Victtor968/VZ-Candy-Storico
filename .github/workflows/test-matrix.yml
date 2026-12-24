@@ -74,7 +74,9 @@ jobs:
         if: ${{ always() && steps.prepare.outcome == 'success' }}
         run: |
           mkdir -p "$RUNNER_TEMP/coverage"
+          # The report directory belongs to the runner, and the container drops DAC override.
           docker compose run --rm --no-deps -T \
+            --user "$(id -u):$(id -g)" \
             --volume "$RUNNER_TEMP/coverage:/coverage" \
             --env PYTEST_ADDOPTS=--cov-report=html:/coverage \
             "$TEST_SERVICE"
