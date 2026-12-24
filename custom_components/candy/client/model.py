@@ -397,6 +397,7 @@ class DishwasherStatus:
     checkup_result: CheckUpResult | None
     r15: int
     selector_position: int | None
+    start_state_confirmed: bool = False
 
     @property
     def buzzer(self) -> bool | None:
@@ -552,6 +553,11 @@ class DishwasherStatus:
             checkup_result=checkup_result,
             r15=r15_val,
             selector_position=selector_position,
+            start_state_confirmed=(
+                str(json.get("StatoDWash")) in ("0", "1", "2", "5")
+                and str(json.get("r2", "0")) in ("0", "1", "2", "3", "4", "5")
+                and json.get("OpenDoor") in ("0", "1")
+            ),
         )
 
     @staticmethod

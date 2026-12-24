@@ -478,11 +478,11 @@ async def test_full_checkup_completion_ignores_transient_zero(
     assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 50
 
 
-async def test_full_checkup_completion_recovers_baseline_from_restored_state_when_transient_zero(
+async def test_full_checkup_completion_preserves_baseline_when_transient_zero(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
 ):
-    """When machine returns transient zero after checkup, baseline updates from restored sensor state."""
+    """A transient zero preserves the displayed counter and the maintenance baseline."""
     _STATS_ZERO = (
         '{"statusCounters": {"Temp0to30": "0", "Temp40": "0", "Temp60to90": "0"}}'
     )
@@ -520,8 +520,8 @@ async def test_full_checkup_completion_recovers_baseline_from_restored_state_whe
         await coordinator.async_request_refresh()
         await hass.async_block_till_done()
 
-    # Baseline updated to 288 (recovered from restored state) instead of being stuck at 287
-    assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 288
+    assert stats_coordinator.data.total_cycles == 288
+    assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 287
 
 
 def test_full_checkup_coordinator_data_none(
@@ -582,7 +582,10 @@ async def test_full_checkup_stats_none_retains_baseline(
         ),
         patch("custom_components.candy.asyncio.sleep"),
         patch.object(
-            stats_coordinator, "async_request_refresh", new_callable=AsyncMock
+            stats_coordinator,
+            "async_refresh_confirmed",
+            new_callable=AsyncMock,
+            return_value=None,
         ),
     ):
         _mock_status(aioclient_mock, _COMPLETED_CHECKUP_JSON, _STATS_50_CYCLES)
@@ -650,11 +653,11 @@ async def test_full_checkup_reset_failure_logs_warning(
     assert "Failed to reset appliance check-up state" in mock_warn.call_args[0][0]
 
 
-async def test_full_checkup_completion_restores_from_storage_when_stats_none(
+async def test_full_checkup_completion_rejects_restored_baseline_when_stats_none(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
 ):
-    """When stats coordinator data is None, Full Check-up baseline restores from last known statistics."""
+    """Storage alone cannot confirm a new maintenance baseline."""
     entry = await _setup(
         hass,
         aioclient_mock,
@@ -680,17 +683,21 @@ async def test_full_checkup_completion_restores_from_storage_when_stats_none(
             new_callable=AsyncMock,
         ),
         patch("custom_components.candy.asyncio.sleep"),
-        patch.object(stats_coordinator, "async_request_refresh"),
+        patch.object(
+            stats_coordinator, "async_refresh_confirmed", return_value=None
+        ) as refresh,
         patch(
             "custom_components.candy._restore_last_known_statistics",
             return_value=restored_stats,
-        ),
+        ) as restore,
     ):
         _mock_status(aioclient_mock, _COMPLETED_CHECKUP_JSON, _STATS_50_CYCLES)
         await coordinator.async_request_refresh()
         await hass.async_block_till_done()
 
-    assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 388
+    refresh.assert_awaited_once()
+    restore.assert_not_called()
+    assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 10
 
 
 async def test_full_checkup_completion_dualtech(

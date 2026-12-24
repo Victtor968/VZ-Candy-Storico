@@ -2145,7 +2145,7 @@ async def test_dishwasher_warning_listener_lifecycle(hass: HomeAssistant):
         assert mock_create.call_count == 2
 
 
-async def test_dishwasher_checkup_completion_and_failure_and_storage_fallback(
+async def test_dishwasher_checkup_completion_reset_failure_and_confirmed_low_counter(
     hass: HomeAssistant,
 ):
     entry = MockConfigEntry(
@@ -2154,6 +2154,7 @@ async def test_dishwasher_checkup_completion_and_failure_and_storage_fallback(
         data={
             CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP: 100,
             CONF_KEY_INTERFACE_TYPE: "DW_BRAVA",
+            CONF_KEY_MODE: MODE_FULL_CONTROL,
         },
     )
     entry.add_to_hass(hass)
@@ -2205,9 +2206,11 @@ async def test_dishwasher_checkup_completion_and_failure_and_storage_fallback(
 
     stats_coordinator = MagicMock()
     stats_coordinator.data = None
-    stats_coordinator.async_request_refresh = AsyncMock()
+    stats_coordinator.async_refresh_confirmed = AsyncMock(
+        return_value=DishwasherStatistics(total_cycles=50)
+    )
 
-    # Pre-populate registry with 50 cycles so _restore_last_known_statistics finds 50 (< baseline 100)
+    # Keep a stored older count; the confirmed refresh also returns 50.
     registry = er.async_get(hass)
     cycles_ent = registry.async_get_or_create(
         "sensor",
@@ -2243,6 +2246,7 @@ async def test_dishwasher_checkup_completion_and_failure_and_storage_fallback(
             "Ignoring cycle count %s lower than current baseline %s" in m
             for m in warn_messages
         )
+        assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 100
 
     # 1. remote_control is False and stats_coordinator is None -> neither reset nor stats refresh (1533->exit)
     status_no_rc = copy.copy(status_completed)
@@ -2407,7 +2411,9 @@ async def test_full_checkup_completion_dualtech_reset_command(
         drying_cotton_cycles=0,
         drying_synthetic_cycles=0,
     )
-    stats_coordinator.async_request_refresh = AsyncMock()
+    stats_coordinator.async_refresh_confirmed = AsyncMock(
+        return_value=stats_coordinator.data
+    )
 
     _register_full_checkup_listener(
         hass, entry, mock_coordinator, stats_coordinator, client
@@ -2653,7 +2659,9 @@ async def test_full_checkup_listener_baseline_warning(
         drying_cotton_cycles=0,
         drying_synthetic_cycles=0,
     )
-    stats_coordinator.async_request_refresh = AsyncMock()
+    stats_coordinator.async_refresh_confirmed = AsyncMock(
+        return_value=stats_coordinator.data
+    )
 
     _register_full_checkup_listener(
         hass, entry, mock_coordinator, stats_coordinator, client
@@ -2666,7 +2674,7 @@ async def test_full_checkup_listener_baseline_warning(
     assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 100
 
 
-async def test_full_checkup_completion_restores_from_storage_when_stats_none(
+async def test_full_checkup_completion_does_not_use_restored_counter_as_baseline(
     hass: HomeAssistant,
 ):
     entry = MockConfigEntry(
@@ -2742,7 +2750,7 @@ async def test_full_checkup_completion_restores_from_storage_when_stats_none(
 
     stats_coordinator = MagicMock()
     stats_coordinator.data = None
-    stats_coordinator.async_request_refresh = AsyncMock()
+    stats_coordinator.async_refresh_confirmed = AsyncMock(return_value=None)
 
     _register_full_checkup_listener(
         hass, entry, mock_coordinator, stats_coordinator, client
@@ -2752,7 +2760,9 @@ async def test_full_checkup_completion_restores_from_storage_when_stats_none(
     listener_cb()
     await hass.async_block_till_done()
 
-    assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 85
+    stats_coordinator.async_refresh_confirmed.assert_awaited_once()
+    assert hass.states.get(cycles_ent.entity_id).state == "85"
+    assert entry.data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] == 50
 
 
 async def test_checkup_listener_transitions(
@@ -3499,7 +3509,7 @@ async def test_full_checkup_listener_branches_and_baseline_warning(
     # 3. total (50) < current_baseline (100) logs warning (line 884)
     stats_coord = MagicMock()
     stats_coord.data = WashingMachineStatistics(50, 0, 0, 0)
-    stats_coord.async_request_refresh = AsyncMock()
+    stats_coord.async_refresh_confirmed = AsyncMock(return_value=stats_coord.data)
     mock_coordinator.data = status_running
     _register_full_checkup_listener(hass, entry, mock_coordinator, stats_coord, client)
     mock_coordinator.data = status_completed

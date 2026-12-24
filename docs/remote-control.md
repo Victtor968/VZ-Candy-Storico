@@ -165,7 +165,7 @@ Regular maintenance keeps your appliance running efficiently and extends its lif
 
 Washing appliances track usage with cycle counters that mirror official maintenance routines:
 
-- **Full Check-up:** Periodic self-test to verify all internal components. Start it with one tap; the reminder resets automatically once the test finishes.
+- **Full Check-up:** Periodic self-test to verify all internal components. Start it with one tap. The reminder resets after successful completion and a newly confirmed cycle counter.
 - **Limescale Cleaning:** Descaling and drum-clean cycle. A notification provides preparation advice (such as adding descaler to an empty drum), and the reminder resets upon completion.
 - **Filter Cleaning:** Reminds you when it is time to inspect and clean the debris filter. Once cleaned, tap the filter reset button on your dashboard to restart the counter.
 
@@ -187,7 +187,7 @@ Dishwashers combine real-time consumable monitoring with periodic tub care, soft
 - **Tub Maintenance Clean:** Alerts you when an auto-clean maintenance cycle is recommended by the machine to clear grease and food residue.
 - **Filter Cleaning Reminder:** Cycle-based countdown reminding you to inspect and clean the debris filter (calibrated to the 30-cycle vendor recommendation).
 - **Limescale Cleaning Reminder:** Descaling reminder scaled dynamically according to your configured water hardness and display family.
-- **Electronic Self Check-up:** Tap the **Check-up** button to run an on-demand hardware diagnostic self-test verifying inlet valves, heating elements, and wash/drain circulation pumps. Unlike washing machines, dishwashers execute checkups on demand and do not have an automated scheduled countdown.
+- **Electronic Self Check-up:** Tap the **Check-up** button to run an on-demand hardware diagnostic self-test verifying inlet valves, heating elements, and wash/drain circulation pumps. Unlike washing machines, dishwashers execute checkups on demand and do not have an automated scheduled countdown. The maintenance baseline advances after a newly confirmed cycle counter. Automatic reset commands require Full Control mode.
 
 ---
 

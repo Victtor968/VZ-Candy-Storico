@@ -43,7 +43,7 @@ tests and CI runs.
 - Status reads and cycle commands use the **local device API**. Initial Full Control setup uses Simply-Fi sign-in to retrieve the program catalog. An explicit catalog update can use the cloud again.
 - Creates dedicated, native semantic sensors (e.g., remaining time, current status, machine cycle) and exposes granular information cleanly as sensor attributes.
 - **Intelligent Fault Notifications & Error Handling:** Intercepts appliance error codes and shows persistent Home Assistant notifications with authentic vendor troubleshooting steps
-- **Automated Maintenance Notifications:** Show reminders when check-up, descaling, or filter cleaning are due, provides preparation advice on cycle start, and automatically resets baselines upon completion.
+- **Automated Maintenance Notifications:** Show reminders when check-up, descaling, or filter cleaning are due, provides preparation advice on cycle start, and automatically resets baselines upon completion. Full Check-up requires a newly confirmed cycle counter before its maintenance baseline advances.
 
 ---
 
@@ -135,8 +135,7 @@ reproduce the behavior. Include what the physical display shows when it
 differs from Home Assistant.
 
 For a configured appliance, open **Settings → Devices & Services → Candy**
-and choose **Download diagnostics** from the integration menu. Review the
-file and remove personal data before attaching it to a public issue. Share
+and choose **Download diagnostics** from the integration menu. Network and credential fields and free-text values in device responses are redacted; known numeric and protocol values remain available. Review the file and remove personal data before attaching it to a public issue. Share
 only relevant, redacted log lines if setup failed before a diagnostics export
 was available. Use your router's device list to find the appliance's local
 address.

@@ -108,7 +108,7 @@ I sensori di potenza e gli identificativi delle entità sono specifici dell'inst
 
 - Se il comando non è disponibile: verificare alimentazione, rete, posizione del selettore, controllo remoto e aggiornamento dello stato.
 - Se il tempo residuo è anomalo: annotare modello, tipo interfaccia, firmware (se disponibile), programma, valore mostrato sul display e valore HA alla stessa ora.
-- Consultare i log di Home Assistant prima di reinstallare. Se la voce Candy è già configurata, usare «Scarica diagnostica» dal menu della voce. Prima di allegare il file a una segnalazione pubblica, rileggerlo ed eliminare eventuali dati identificativi.
+- Consultare i log di Home Assistant prima di reinstallare. Se la voce Candy è già configurata, usare «Scarica diagnostica» dal menu della voce. La diagnostica oscura i campi di rete e le credenziali, oltre ai valori di testo libero delle risposte del dispositivo, conservando i valori numerici e di protocollo. Prima di allegare il file a una segnalazione pubblica, rileggerlo ed eliminare eventuali dati identificativi.
 - Non pubblicare IP o MAC privati, seriali, credenziali, chiavi di cifratura, token, configurazioni complete o log non verificati. Non esporre l'API locale dell'elettrodomestico a Internet.
 - Segnalare problemi specifici del fork su [GitHub](https://github.com/Victtor968/VZ-Candy/issues), se la funzione Issues è abilitata. Allegare solo dati necessari e anonimizzati.
 

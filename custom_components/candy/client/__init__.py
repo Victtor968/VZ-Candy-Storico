@@ -1,4 +1,7 @@
 import asyncio
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 from json import JSONDecodeError
 import logging
@@ -65,9 +68,9 @@ class CandyCommandRejected(aiohttp.ClientError):
 class CandyCommandHTTPError(ValueError):
     """The write endpoint returned an unsuccessful HTTP status."""
 
-    def __init__(self, status: int, text: str) -> None:
+    def __init__(self, status: int) -> None:
         self.status = status
-        super().__init__(f"Write command failed (HTTP {status}): {text[:200]}")
+        super().__init__(f"Write command failed (HTTP {status})")
 
 
 class CandyStatusNotReady(aiohttp.ClientError):
@@ -204,6 +207,9 @@ class CandyClient:
         self.strict_legacy_statistics_prepare = strict_legacy_statistics_prepare
         self.is_dishwasher: bool = False
         self._lock = asyncio.Lock()
+        self._command_guard: ContextVar[Callable[[], None] | None] = ContextVar(
+            "candy_command_guard", default=None
+        )
         self._pending_washer_start: tuple[str, float] | None = None
 
     @backoff.on_exception(
@@ -232,10 +238,8 @@ class CandyClient:
             ) as resp,
         ):
             if resp.status != 200:
-                text = await resp.text()
-                raise ValueError(
-                    f"HTTP GET {url} failed with status {resp.status}: {text[:200]}"
-                )
+                await resp.read()
+                raise ValueError(f"Appliance read failed (HTTP {resp.status})")
             return self._decode_response_payload(await resp.text())
 
     def _decode_response_payload(self, text: str) -> dict[str, Any]:
@@ -327,7 +331,8 @@ class CandyClient:
                 raise
             except Exception as err:
                 _LOGGER.debug(
-                    "prepareStatistics handshake failed or not supported: %s", err
+                    "prepareStatistics handshake failed or not supported: %s",
+                    type(err).__name__,
                 )
 
             if STATISTICS_PREPARATION_DELAY > 0:
@@ -357,7 +362,7 @@ class CandyClient:
             if not self.interface_type:
                 _LOGGER.debug(
                     "Legacy statistics endpoint failed (%s); probing GetStat=1 protocol",
-                    err,
+                    type(err).__name__,
                 )
                 stats = await self._fetch_new_raw_statistics()
                 self.interface_type = "SMARTPRO_AUTODETECTED"
@@ -426,7 +431,7 @@ class CandyClient:
         | WineCoolerStatus
     ):
         resp_json = await self.fetch_raw_status()
-        _LOGGER.debug(resp_json)
+        _LOGGER.debug("Received appliance status response")
 
         if "statusTD" in resp_json:
             status = TumbleDryerStatus.from_json(resp_json["statusTD"])
@@ -449,9 +454,7 @@ class CandyClient:
             # confusing an explicit firmware response with a network outage.
             raise CandyStatusNotReady("Appliance status not ready (NO GET)")
         else:
-            raise Exception(
-                "Unable to detect machine type from API response", resp_json
-            )
+            raise Exception("Unable to detect machine type from API response")
 
         return status
 
@@ -500,6 +503,15 @@ class CandyClient:
                     monotonic() + _WASHER_START_DIAGNOSTIC_WINDOW,
                 )
 
+    @contextmanager
+    def command_guard(self, validate: Callable[[], None]) -> Generator[None]:
+        """Revalidate this task's command immediately before its HTTP request."""
+        token = self._command_guard.set(validate)
+        try:
+            yield
+        finally:
+            self._command_guard.reset(token)
+
     async def send_command(self, query_string: str) -> None:
         """Send a write command to the device.
 
@@ -512,19 +524,18 @@ class CandyClient:
         else:
             url = _write_url(self.device_ip, use_encryption=False, data=query_string)
 
-        async with (
-            self._lock,
-            _LIMITER,
-            asyncio.timeout(5),
-            self.session.get(
+        async with self._lock, _LIMITER, asyncio.timeout(5):
+            validate = self._command_guard.get()
+            if validate is not None:
+                validate()
+            async with self.session.get(
                 url,
                 headers={"Connection": "close"},
                 timeout=DEFAULT_CLIENT_TIMEOUT,
-            ) as resp,
-        ):
-            text = (await resp.read()).decode("utf-8", errors="replace")
-            if resp.status != 200:
-                raise CandyCommandHTTPError(resp.status, text)
+            ) as resp:
+                text = (await resp.read()).decode("utf-8", errors="replace")
+                if resp.status != 200:
+                    raise CandyCommandHTTPError(resp.status)
 
             response = text.strip().strip("\x00").strip()
             if not response:
@@ -591,7 +602,7 @@ class CandyClient:
         self,
     ) -> WashingMachineStatistics | DishwasherStatistics:
         resp_json = await self.fetch_raw_statistics()
-        _LOGGER.debug(resp_json)
+        _LOGGER.debug("Received appliance statistics response")
 
         if "statusCounters" not in resp_json:
             if resp_json in ({"response": "ERROR"}, {"response": "NO GET"}):
@@ -601,8 +612,7 @@ class CandyClient:
                     "Unable to parse statistics response: missing statusCounters key"
                 )
             raise Exception(
-                "Unable to parse statistics response: missing statusCounters key",
-                resp_json,
+                "Unable to parse statistics response: missing statusCounters key"
             )
 
         counters = resp_json["statusCounters"]
@@ -630,22 +640,7 @@ class CandyClient:
         params["w7"] = "1" if turn_on else "0"
 
         encoded_query = "&".join(f"{k}={v}" for k, v in params.items())
-
-        if self.use_encryption and self.encryption_key != "":
-            encrypted_data = _xor_encrypt(encoded_query, self.encryption_key)
-            url = f"http://{self.device_ip}/http-write.json?encrypted=1&data={encrypted_data}"
-        else:
-            url = f"http://{self.device_ip}/http-write.json?encrypted=0&{encoded_query}"
-
-        async with (
-            _LIMITER,
-            self.session.get(
-                url,
-                headers={"Connection": "close"},
-                timeout=DEFAULT_CLIENT_TIMEOUT,
-            ) as resp,
-        ):
-            resp.raise_for_status()
+        await self.send_command(encoded_query)
 
 
 def _xor_encrypt(plaintext: str, key: str) -> str:

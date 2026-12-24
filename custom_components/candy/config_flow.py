@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine, Mapping
 import logging
-from typing import Any
+from typing import Any, cast
 
 from homeassistant import config_entries
 from homeassistant.components.network import async_get_source_ip
@@ -1158,6 +1158,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
 
     async def _configure_local(self, ip: str) -> ConfigFlowResult:
         """Detect encryption for the device and advance to mode selection."""
+        if any(
+            entry.data.get(CONF_IP_ADDRESS) == ip
+            for entry in self._async_current_entries()
+        ) or self._async_in_progress(
+            include_uninitialized=True, match_context={CONF_IP_ADDRESS: ip}
+        ):
+            return self.async_abort(reason="already_configured")
+        # Reserve the address in the flow context without using a mutable IP as a unique ID.
+        cast(dict[str, Any], self.context)[CONF_IP_ADDRESS] = ip
+
         errors: dict[str, str] = {}
 
         try:

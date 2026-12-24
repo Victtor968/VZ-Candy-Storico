@@ -525,6 +525,7 @@ async def test_persistent_notification_dishwasher_checkup_lifecycle(
         json.dumps(raw_running),
         extra_config_data={
             CONF_KEY_PROGRAM_LANGUAGE: "en",
+            CONF_KEY_MODE: MODE_FULL_CONTROL,
         },
     )
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]

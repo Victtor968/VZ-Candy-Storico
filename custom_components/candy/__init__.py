@@ -130,6 +130,7 @@ from .const import (
 from .coordinator import (
     STATUS_CACHE_MAX_AGE,
     CandyDataUpdateCoordinator,
+    CandyDishwasherStatisticsCoordinator,
     CandyWashingStatisticsCoordinator,
 )
 from .helpers import (
@@ -445,7 +446,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             async with asyncio.timeout(poll_timeout):
                 status = await fetch
                 coordinator.confirm_status_read(status)
-                _LOGGER.debug("Fetched status: %s", status)
+                _LOGGER.debug("Fetched appliance status (%s)", type(status).__name__)
                 last_known_status = status
                 consecutive_timeouts = 0
                 first_no_get = None
@@ -628,6 +629,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                                 "ignoring transient reading."
                             )
                     stats_coordinator.statistics_prepare_rejected = False
+                    stats_coordinator.confirm_statistics_read(stats)
                     last_known_statistics = stats
                     return stats
             except CandyStatisticsPrepareRejected:
@@ -772,7 +774,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             unsub_dishwasher_warning
         )
 
-        dw_stats_coordinator: DataUpdateCoordinator[DishwasherStatistics] | None = None
+        dw_stats_coordinator: CandyDishwasherStatisticsCoordinator | None = None
         interface_type = config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
         if supports_dishwasher_statistics(interface_type):
             last_known_dw_stats = cast(
@@ -826,6 +828,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                             )
                             return last_known_dw_stats
                         last_known_dw_stats = stats
+                        assert dw_stats_coordinator is not None
+                        dw_stats_coordinator.confirm_statistics_read(stats)
                         return stats
                 except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as err:
                     if last_known_dw_stats is not None:
@@ -840,7 +844,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                     coordinator.statistics_pending = False
                     coordinator.async_update_listeners()
 
-            dw_stats_coordinator = DataUpdateCoordinator(
+            dw_stats_coordinator = CandyDishwasherStatisticsCoordinator(
                 hass,
                 _LOGGER,
                 name=f"{DOMAIN}_dishwasher_statistics",
@@ -1163,7 +1167,7 @@ def _register_full_checkup_listener(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     coordinator: DataUpdateCoordinator[Any],
-    stats_coordinator: DataUpdateCoordinator[WashingMachineStatistics | None] | None,
+    stats_coordinator: CandyWashingStatisticsCoordinator | None,
     client: CandyClient,
 ) -> Callable[[], None]:
     """Register a coordinator listener that handles Full Check-up completion."""
@@ -1252,25 +1256,8 @@ def _register_full_checkup_listener(
                     # and the actual statistics refresh before using its data.
                     if reset_task is not None:
                         await reset_task
-                    await stats_coordinator.async_request_refresh()
-                    if (
-                        getattr(stats_coordinator, "statistics_prepare_rejected", False)
-                        is True
-                    ):
-                        return  # Do not advance maintenance baselines from rejected statistics.
-                    total: int | None = None
-                    if (
-                        stats_coordinator.data is not None
-                        and stats_coordinator.data.total_cycles > 0
-                    ):
-                        total = stats_coordinator.data.total_cycles
-                    else:
-                        restored = cast(
-                            WashingMachineStatistics | None,
-                            _restore_last_known_statistics(hass, entry_id, False),
-                        )
-                        if restored is not None and restored.total_cycles > 0:
-                            total = restored.total_cycles
+                    confirmed = await stats_coordinator.async_refresh_confirmed()
+                    total = confirmed.total_cycles if confirmed is not None else None
 
                     current_baseline = config_entry.data.get(
                         CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
@@ -1806,7 +1793,7 @@ def _register_dishwasher_checkup_listener(
     config_entry: ConfigEntry,
     coordinator: DataUpdateCoordinator[Any],
     client: CandyClient,
-    stats_coordinator: DataUpdateCoordinator[DishwasherStatistics] | None = None,
+    stats_coordinator: CandyDishwasherStatisticsCoordinator | None = None,
 ) -> Callable[[], None]:
     """Register a coordinator listener that handles dishwasher Check-up completion."""
     initial = cast(DishwasherStatus | None, coordinator.data)
@@ -1859,7 +1846,10 @@ def _register_dishwasher_checkup_listener(
             hass.config_entries.async_update_entry(config_entry, data=new_data)
             coordinator.async_update_listeners()
 
-            needs_reset = status.remote_control
+            needs_reset = (
+                status.remote_control
+                and config_entry.data.get(CONF_KEY_MODE) == MODE_FULL_CONTROL
+            )
             if needs_reset or stats_coordinator is not None:
 
                 async def _handle_dishwasher_checkup_completion() -> None:
@@ -1881,17 +1871,10 @@ def _register_dishwasher_checkup_listener(
                             )
 
                     if stats_coordinator is not None:
-                        await stats_coordinator.async_request_refresh()
-                        total: int | None = None
-                        if stats_coordinator.data is not None:
-                            total = stats_coordinator.data.total_cycles
-                        else:
-                            restored = cast(
-                                DishwasherStatistics | None,
-                                _restore_last_known_statistics(hass, entry_id, True),
-                            )
-                            if restored is not None:
-                                total = restored.total_cycles
+                        confirmed = await stats_coordinator.async_refresh_confirmed()
+                        total = (
+                            confirmed.total_cycles if confirmed is not None else None
+                        )
 
                         current_baseline = config_entry.data.get(
                             CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
