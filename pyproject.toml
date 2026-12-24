@@ -211,6 +211,10 @@ runtime-typing = false
 [tool.pylint.CODE_STYLE]
 max-line-length-suggestions = 72
 
+[tool.coverage.report]
+# Match the display precision of the terminal and HTML reports.
+precision = 2
+
 [tool.ruff]
 required-version = ">=0.3.4"
 exclude = ["tools/simplyfi.py"]

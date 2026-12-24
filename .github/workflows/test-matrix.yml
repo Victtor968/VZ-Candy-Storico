@@ -70,5 +70,21 @@ jobs:
             ty check --python /usr/local --python-version "${EXPECTED_PYTHON%.*}"
 
       - name: Run pytest
+        id: pytest
         if: ${{ always() && steps.prepare.outcome == 'success' }}
-        run: docker compose run --rm --no-deps -T "$TEST_SERVICE"
+        run: |
+          mkdir -p "$RUNNER_TEMP/coverage"
+          docker compose run --rm --no-deps -T \
+            --volume "$RUNNER_TEMP/coverage:/coverage" \
+            --env PYTEST_ADDOPTS=--cov-report=html:/coverage \
+            "$TEST_SERVICE"
+          test -s "$RUNNER_TEMP/coverage/index.html"
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-ha-${{ matrix.home_assistant }}
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: error
+          overwrite: true

@@ -29,6 +29,12 @@ Both jobs run with the checkout mounted
 read-only and Docker networking disabled. Percentages can differ because
 HA 2025.10.4 exercises the Voluptuous fallback and HA 2026.12.3 uses Probatio.
 
+Download the HTML coverage reports from **Artifacts** at the bottom of the
+GitHub Actions run page. Each job uploads its own report, named
+`coverage-ha-2025.10.4` or `coverage-ha-2026.12.3`. Extract the ZIP and open
+`index.html` to see the totals and the covered and missed lines by file.
+The terminal coverage summary and the 99.50% threshold still apply in CI.
+
 To run both suites, the static checks, the coverage gates, the ZIP smoke test
 and Hassfest locally, use Docker Compose v2, Git and Python 3:
 
