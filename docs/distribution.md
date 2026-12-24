@@ -37,7 +37,8 @@ entity IDs and automations. Use separate instances to compare the two.
    configuration or registry also needs restoration.
 
 The manual replacement was verified with the CBDO485TWME/1-S and Home
-Assistant 2026.12.3. See the [hardware record](collaudo-cbdo.md#installazione-di-125d47f).
+Assistant 2026.12.3 on [125d47f](collaudo-cbdo.md#installazione-di-125d47f)
+and [27d8cf0](collaudo-cbdo.md#collaudo-di-27d8cf0-del-24-dicembre-2026).
 An existing Marketplace or HACS installation may still track the original
 repository and replace the manually installed files on a subsequent update.
 Check the source before applying a Candy update.

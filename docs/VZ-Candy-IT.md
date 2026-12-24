@@ -13,7 +13,7 @@ Il fork nasce per mantenere sotto controllo le correzioni, verificare gli aggior
 
 | Modello | Interfaccia | Stato del collaudo |
 | --- | --- | --- |
-| Candy CBDO485TWME/1-S | `3D_DUAL` | Avvio, residuo, fine ciclo, programmi aggiuntivi, arresto, un ciclo completo con asciugatura e programmazioni ritardate annullate. [Verbale per revisione](collaudo-cbdo.md) |
+| Candy CBDO485TWME/1-S | `3D_DUAL` | Avvio, residuo, fine ciclo, programmi aggiuntivi, arresto, cicli completi con asciugatura e programmazioni ritardate annullate. [Verbale per revisione](collaudo-cbdo.md) |
 | Altri modelli Simply-Fi | Diverse | Compatibilità ereditata dall'originale; non ricollaudata integralmente nel fork |
 
 Per le altre famiglie consulta la [matrice di compatibilità ereditata dall'originale](../README.md#compatibility-note). I [verbali](#6-collaudi-e-riferimenti) indicano il modello, la versione di Home Assistant e la revisione usata nelle singole prove.
@@ -128,6 +128,7 @@ Per riconoscere una lettura effettiva del firmware, controllare
 
 *Esempio di selezione Rapido 30 con lavaggio e asciugatura, 30 °C,
 1.400 giri/min e Pronto stiro.*
+[Prova del 24 dicembre su `27d8cf0`](collaudo-cbdo.md#collaudo-di-27d8cf0-del-24-dicembre-2026).
 
 Controllare il riepilogo delle impostazioni prima di confermare l'avvio.
 Durante il ciclo, la disponibilità dei comandi e i valori effettivi dipendono
@@ -139,6 +140,7 @@ dalle risposte della macchina.
 
 *Esempio di Special 49′ con Pronto armadio, orario di avvio alle 15:56 e
 durata stimata del ciclo di 3 h 19 min.*
+[Prova su `dacc48e` con plancia locale aggiornata](collaudo-cbdo.md#partenza-ritardata-e-annullamento-dalla-plancia).
 
 L'orario di avvio è calcolato a partire dalla prima lettura del ritardo
 confermato dalla Candy. La durata stimata del ciclo è esposta a parte.
@@ -146,8 +148,8 @@ Il pulsante **Annulla partenza** permette di annullare la programmazione.
 Dopo l'annullamento il ritardo selezionato può rimanere visibile come
 anteprima.
 
-Le due schermate si riferiscono a programmazioni distinte. Per i risultati
-delle prove fisiche già documentate, consultare il
+Le due schermate si riferiscono a programmazioni distinte. Per tutti i
+risultati delle prove fisiche già documentate, consultare il
 [verbale del collaudo](collaudo-cbdo.md).
 
 ## 5. Diagnostica e segnalazioni

@@ -24,7 +24,7 @@ run attached to that commit or pull request.
 VZ-Candy integrates compatible Candy, Haier and Hoover Simply-Fi appliances
 with Home Assistant. The [CI matrix](docs/ci.md) tests Home Assistant 2025.10.4
 and 2026.12.3. The [CBDO485TWME/1-S hardware record](docs/collaudo-cbdo.md)
-covers a completed wash-and-dry cycle and separate delayed-start tests.
+covers completed wash-and-dry cycles and separate delayed-start tests.
 The [validation history](docs/storico-collaudi.md) records earlier appliance
 tests and CI runs.
 ---

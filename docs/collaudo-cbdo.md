@@ -1,4 +1,4 @@
-# Collaudo Candy CBDO485TWME/1-S del 22–23 dicembre 2026
+# Collaudo Candy CBDO485TWME/1-S del 22–24 dicembre 2026
 
 Prove su una lavasciuga Candy CBDO485TWME/1-S, interfaccia `3D_DUAL`, con
 Home Assistant 2026.12.3. Le ore sono locali (CET). Questo resoconto sintetizza
@@ -80,3 +80,88 @@ Le statistiche continuavano a riportare il rifiuto del firmware, come prima
 dell'installazione. Il collaudo dei comandi fisici su `125d47f` resta aperto.
 La [CI del commit](https://github.com/Victtor968/VZ-Candy/actions/runs/51392133907)
 ha eseguito 1.698 test per versione Home Assistant con dati simulati.
+
+## Collaudo di 27d8cf0 del 24 dicembre 2026
+
+La revisione `27d8cf0` è stata installata su Home Assistant 2026.12.3
+dopo un backup completo verificato e una prova di rollback sul Mac. I
+checksum dei 50 file dell'integrazione coincidevano con il commit e le 34
+entità hanno conservato gli identificativi. Core è tornato operativo dopo
+un controllo della configurazione senza errori o avvisi.
+La [CI del commit](https://github.com/Victtor968/VZ-Candy/actions/runs/51534907886)
+ha superato 1.720 test per ciascuna versione Home Assistant, con copertura
+del 99,90% su 2025.10.4 e del 99,87% su 2026.12.3, Hassfest e HACS.
+Queste verifiche automatizzate usano dati simulati.
+
+### Ciclo combinato selezionato come Rapido 30 con Pronto stiro
+
+L'operatore ha selezionato **Rapido 30, lavaggio e asciugatura, 30 °C,
+1.400 giri/min e Pronto stiro**, e ha avviato il ciclo dalla plancia.
+L'indicatore Pronto stiro sul display fisico è stato confermato.
+La [schermata della selezione](VZ-Candy-IT.md#selezione-prima-dellavvio)
+documenta le impostazioni richieste. Durante il monitoraggio sono stati letti
+gli stati già esposti da Home Assistant senza inviare comandi alla Candy.
+
+| Ora locale (CET) | Stato e fase comunicati dal firmware | Codice fase | Residuo |
+| --- | --- | ---: | ---: |
+| 09:54:10 | Running, Lavaggio | 2 | 110 min |
+| 10:09:42 | Running, Risciacquo | 3 | 93 min |
+| 10:16:27 | Running, Ultimo risciacquo | 4 | 89 min |
+| 10:19:22 | Running, Lavaggio | 2 | 87 min |
+| 10:30:13 | Running, Asciugatura | 6 | 80 min |
+| 11:38:42 | Running, Asciugatura (`dry_target=cooldown`, raffreddamento) | 6 | 10 min |
+| 11:56:10 | Finished, Fine | 5 | 0 min |
+
+Il ciclo combinato è arrivato a fine con la fase `End` e la potenza della
+presa è scesa a circa 2,7 W. La durata tra la prima lettura Running e la
+prima lettura Finished è stata di **2 h 02 min**, 12 minuti in più dei
+110 minuti iniziali stimati dal firmware. L'asciugatura è stata rilevata
+36 min 03 s dopo l'avvio e il successivo intervallo fino a fine ciclo è stato
+di 1 h 25 min 57 s. L'ultimo minuto indicato è rimasto tale per 7 min 46 s.
+Tra le letture confermate il tempo residuo non è aumentato.
+
+| Misura | Risultato |
+| --- | ---: |
+| Campioni complessivi di Home Assistant | 492 |
+| Campioni tra le prime letture Running e Finished (incluse) | 482 |
+| Letture firmware distinte confermate durante il ciclo | 341 |
+| Campioni senza telemetria confermata durante il ciclo | 0 |
+| Errori di acquisizione degli stati HA | 0 |
+| Intervallo mediano tra letture distinte | 21,9 s |
+| Intervallo massimo tra letture distinte | 22,36 s |
+| Picco di potenza prima dell'asciugatura | 1.465,5 W |
+| Picco di potenza durante l'asciugatura | 981,8 W |
+| Differenza del contatore giornaliero della presa tra inizio e fine | 1,109 kWh |
+
+Gli orari indicano le prime letture delle transizioni, che possono seguire
+gli eventi fisici di alcuni secondi. L'assorbimento proviene da una presa
+indipendente. L'operatore non era presente durante l'asciugatura, quindi
+la durata sul display fisico e il risultato di asciugatura dei capi non
+sono stati verificati direttamente.
+
+L'automazione di notifica ha registrato una nuova attivazione alle 11:56:10.
+La ricezione sul telefono resta da confermare. I due contatori di lavaggi
+e asciugature erano sconosciuti con `statistics_status=firmware_rejected`
+sia prima sia dopo il ciclo.
+
+### Anomalie osservate e verifiche aperte
+
+- Durante il ciclo, il sensore mostrava **Rapid 14** a fronte del Rapido
+  30 selezionato dall'operatore. Home Assistant riportava il registro
+  programma pari a 4, senza `program_code` o `recipe_id` esposti dal
+  sensore. Il fallback del codice usa la prima corrispondenza del catalogo
+  per posizione quando il codice esatto manca. La corrispondenza con la
+  ricetta effettiva resta da verificare.
+- Dopo l'ultimo risciacquo il firmware è tornato a riportare Lavaggio.
+  La fase fisica in quel momento non è stata osservata durante questa prova.
+- Il sensore del ritardo mostrava 15.300 minuti durante il ciclo immediato
+  e alla conclusione. Il valore è compatibile con la conversione
+  `255 × 60`. Non è stata acquisita una lettura diretta del registro
+  grezzo `DelVal` durante il monitoraggio.
+- `Err=255` è rimasto visibile durante il ciclo, con significato non
+  verificato.
+
+La prova attesta il completamento osservato del ciclo combinato su questo
+modello e sulla revisione indicata, con le anomalie di telemetria sopra
+descritte. I campioni originali, le osservazioni e gli SHA-256 sono conservati
+nell'archivio privato di collaudo.

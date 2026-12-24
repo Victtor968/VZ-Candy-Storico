@@ -10,9 +10,9 @@ successivi indicano le prove su Home Assistant 2026.12.3.
 
 ## Collaudo prima della prima release
 
-Questa sezione conserva le prove precedenti. Il [verbale del 22–23 dicembre](collaudo-cbdo.md)
-riporta il ciclo combinato completo, l'orario di partenza, le programmazioni
-annullate e la verifica di installazione di `125d47f`.
+Questa sezione conserva le prove precedenti. Il [verbale del 22–24 dicembre](collaudo-cbdo.md)
+riporta i cicli combinati completati, l'orario di partenza, le programmazioni
+annullate e le verifiche di installazione di `125d47f` e `27d8cf0`.
 
 | Prova | Esito |
 | --- | --- |
