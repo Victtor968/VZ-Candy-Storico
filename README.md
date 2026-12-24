@@ -8,7 +8,9 @@
 
 > **🇮🇹 VZ-Candy — fork indipendente:** mantenuto da Vittorio Zacca, a partire dal lavoro originale di Olivér Falvai e Fabio Mauro. [Guida italiana all'installazione e all'utilizzo](docs/VZ-Candy-IT.md).
 >
-> **Development and testing only.** No stable fork release has been published. The features and compatibility tables below are inherited from upstream; they do not imply that every model has been retested on VZ-Candy. The fork uses the existing integration domain `candy`; do not install both implementations on the same instance.
+> **Development and testing only.** No stable fork release has been published. VZ-Candy and the original integration share the `candy` domain. Install one implementation per Home Assistant instance.
+>
+> **The Candy CBDO485TWME/1-S (`3D_DUAL`) is the only model VZ-Candy has tested on real hardware.** Compatibility with other models is inherited from the original Candy Simply-Fi integration and comes without a compatibility guarantee from VZ-Candy. [Hardware test record by revision](docs/collaudo-cbdo.md)
 
 [![Fork CI (develop)](https://github.com/Victtor968/VZ-Candy/actions/workflows/lint.yml/badge.svg?branch=develop)](https://github.com/Victtor968/VZ-Candy/actions/workflows/lint.yml?query=branch%3Adevelop)
 [![Upstream CI](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml/badge.svg)](https://github.com/bigmoby/home-assistant-candy/actions/workflows/lint.yml)
@@ -76,13 +78,14 @@ washer-dryers, tumble dryers and dishwashers.
 
 ### Compatibility Note
 
-The remote control functionality has been implemented across multiple appliance families. See the compatibility tables below for supported hardware, interface types, and testing status.
-
-The tables record upstream hardware coverage. For an unlisted appliance or unexpected behavior, open a [fork issue](https://github.com/Victtor968/VZ-Candy/issues) and include the exact model and the information listed under [Diagnostics and support](#diagnostics-and-support).
+The following tables describe the original integration's appliance families,
+interfaces and hardware tests. For an unlisted appliance or unexpected
+behavior, open a fork issue with the exact model and the information requested
+under [Diagnostics and support](#diagnostics-and-support). [Fork issues](https://github.com/Victtor968/VZ-Candy/issues)
 
 #### Washing Machines & Washer-Dryers
 
-| Series / Platform | Type | Interface / Family | Tested | Notes |
+| Series / Platform | Type | Interface / Family | Tested upstream | Notes |
 |---|---|---|---|---|
 | Candy RapidÓ | Washing Machine | `RAPIDO`, `RAPIDO_4DIG_STM_NEL` | Yes | Reference hardware (`RO41274DWMSE/1-S`). |
 | Candy RapidÓ | Washer-Dryer | `ROW` series | Yes | Reference hardware (`CSOW 4963TWCE-80`). |
@@ -93,13 +96,13 @@ The tables record upstream hardware coverage. For an unlisted appliance or unexp
 
 #### Tumble Dryers
 
-| Series / Platform | Interface / Family | Tested | Notes |
+| Series / Platform | Interface / Family | Tested upstream | Notes |
 |---|---|---|---|
 | Candy & Hoover DualTech | `TD_DIGIT_*`, `TD_LED_*`, `3D_DUAL` | Yes | Reference hardware `GVS H9A2TCE-80`, `GVSH9A2DCE-80`, `GVSF H10A2TCE-19`. |
 
 #### Dishwashers
 
-| Series / Platform | Interface / Family | Tested | Notes |
+| Series / Platform | Interface / Family | Tested upstream | Notes |
 |---|---|---|---|
 | Candy Brava / Hoover H-DISH 300 & 500 | `DW_WIFI_*`, `BRAVA_*` | Yes | Reference hardware `CDIN 1D360PB`, `CDPN 4D620PX` and `HDIN 2L360PB`. |
 | Hoover AXI / H-DISH 700 | `AXI_FS_SMOOTH_OD`, `AXI_FS_SMOOTH`, `AXI_HI_DIGIT`, `AXI_BI_LED` | Yes | Statistics are not supported by `AXI_BI_LED`. |
