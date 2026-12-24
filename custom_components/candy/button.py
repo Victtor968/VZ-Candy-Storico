@@ -142,12 +142,12 @@ from .helpers import (
     is_dualtech,
     is_washer_dryer,
     localized_notification_text,
-    matches_cbdo_model,
     remote_control_enabled,
     restore_last_known_statistics,
     supports_remote_pause,
     wash_device_info,
 )
+from .model_profiles import washer_model_profile
 
 
 def _should_send_checkup(config_entry: ConfigEntry, now: datetime) -> int:
@@ -866,13 +866,11 @@ class WashStartButton(CandyWashButtonBase):
             brand = self.config_entry.data.get(CONF_KEY_BRAND, "candy")
             is_hoover = str(brand).lower() == "hoover"
             is_wd = is_washer_dryer(self.config_entry, self._programs)
-            # Use Dry for automatic and timed drying targets in combined
-            # cycles on this model.
+            profile = washer_model_profile(self.config_entry.data, allow_local=False)
             use_combined_dry_parameter = (
-                matches_cbdo_model(self.config_entry.data)
-                and program_type == PROGRAM_TYPE_WASH_AND_DRY
+                program_type == PROGRAM_TYPE_WASH_AND_DRY
                 and program.is_wash_and_dry
-                and dry in (1, 2, 3, 5, 6, 7, 8)
+                and dry in profile.combined_dry_targets
             )
             params = _build_dualtech_start_params(
                 program,

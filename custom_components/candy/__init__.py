@@ -137,10 +137,10 @@ from .helpers import (
     get_appliance_error_notification_strings,
     is_dishwasher_digit_or_smooth_interface,
     is_dualtech,
-    is_verified_cbdo_washer,
     localized_notification_text,
     restore_last_known_statistics as _restore_last_known_statistics,
 )
+from .model_profiles import DEFAULT_WASHER_PROFILE, washer_model_profile
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -158,9 +158,7 @@ _OFF_INFERRED_STATES = {
 }
 
 # Poll fast while the machine is unreachable (synthetic OFF) so wakeup is detected quickly.
-# Default to 60 s; the verified washer gets faster reads only during a cycle.
 SCAN_INTERVAL_ACTIVE = timedelta(seconds=60)
-SCAN_INTERVAL_ACTIVE_TESTED_WASHER = timedelta(seconds=20)
 SCAN_INTERVAL_RESTING = timedelta(seconds=20)
 SCAN_INTERVAL_RESTING_DISHWASHER = timedelta(seconds=60)
 MAX_CONSECUTIVE_TIMEOUTS = 3
@@ -385,17 +383,17 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     interface_type = config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
 
     session = async_get_clientsession(hass)
-    # This washer-dryer firmware reports RemTime in minutes and DelVal in hours.
-    verified_cbdo = is_verified_cbdo_washer(config_entry)
+    profile = washer_model_profile(config_entry.data)
     client = CandyClient(
         session,
         ip_address,
         encryption_key,
         use_encryption,
-        "3D_DUAL" if verified_cbdo else interface_type,
-        remaining_time_in_minutes=verified_cbdo,
-        delay_in_hours=verified_cbdo,
-        strict_legacy_statistics_prepare=verified_cbdo,
+        profile.interface_type or interface_type,
+        remaining_time_in_minutes=profile.remaining_time_in_minutes,
+        delay_in_hours=profile.delay_in_hours,
+        idle_delay_sentinel=profile.idle_delay_sentinel,
+        strict_legacy_statistics_prepare=profile.strict_legacy_statistics_prepare,
     )
 
     @callback
@@ -451,9 +449,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 last_known_status = status
                 consecutive_timeouts = 0
                 first_no_get = None
-                coordinator.update_interval = (
-                    SCAN_INTERVAL_ACTIVE_TESTED_WASHER
-                    if verified_cbdo
+                coordinator.update_interval = SCAN_INTERVAL_ACTIVE
+                if (
+                    profile.active_poll_interval is not None
                     and isinstance(status, WashingMachineStatus)
                     and status.machine_state
                     in {
@@ -462,8 +460,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                         MachineState.DELAYED_START_SELECTION,
                         MachineState.DELAYED_START_PROGRAMMED,
                     }
-                    else SCAN_INTERVAL_ACTIVE
-                )
+                ):
+                    coordinator.update_interval = profile.active_poll_interval
                 coordinator.sync_autodose_state(status)
                 return status
         except CandyStatusNotReady as err:
@@ -688,8 +686,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             DOMAIN,
             UNIQUE_ID_WASH_DRY_TOTAL_CYCLES.format(config_entry.entry_id),
         )
+        # Keep the counters visible when the firmware explicitly rejects preparation.
         if (
-            verified_cbdo
+            profile.strict_legacy_statistics_prepare
             or stats_coordinator.last_update_success
             or stats_entity_id is not None
             or dry_stats_entity_id is not None
@@ -1488,11 +1487,17 @@ def _register_appliance_error_listener(
         unknown_err_msg = "Unknown washing machine error code: %s"
     lang = config_entry.data.get(CONF_KEY_PROGRAM_LANGUAGE, hass.config.language)
 
-    verified_cbdo = appliance_type == "washer" and is_verified_cbdo_washer(config_entry)
+    profile = (
+        washer_model_profile(config_entry.data)
+        if appliance_type == "washer"
+        else DEFAULT_WASHER_PROFILE
+    )
 
     def _log_unknown_error(code: int) -> None:
-        if verified_cbdo and code == 255:
-            _LOGGER.info("CBDO485TWME/1-S firmware error code 255: meaning unverified")
+        if code in profile.unverified_error_codes:
+            _LOGGER.info(
+                "%s firmware error code %s: meaning unverified", profile.model, code
+            )
         else:
             _LOGGER.warning(unknown_err_msg, code)
 
@@ -1514,7 +1519,7 @@ def _register_appliance_error_listener(
         if status is None:
             return
         curr_error = _extract_error_code(status)
-        if verified_cbdo and curr_error is None:
+        if profile.preserve_error_on_missing_read and curr_error is None:
             return
         prior_error = prev_error[0]
         prev_error[0] = curr_error

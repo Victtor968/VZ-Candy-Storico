@@ -14,6 +14,7 @@ from aiohttp import ClientSession
 from aiolimiter import AsyncLimiter
 import backoff
 
+from ..model_profiles import HOURLY_DELAY_IDLE_SENTINEL
 from .decryption import Encryption, decrypt, find_key
 from .dishwasher_commands import (
     DishwasherCommandBuilder as DishwasherCommandBuilder,
@@ -188,6 +189,7 @@ class CandyClient:
         remaining_time_in_minutes: bool = False,
         delay_in_hours: bool = False,
         strict_legacy_statistics_prepare: bool = False,
+        idle_delay_sentinel: int | None = HOURLY_DELAY_IDLE_SENTINEL,
     ):
         self.session = (
             session  # Session is the default HA session, shouldn't be cleaned up
@@ -198,6 +200,7 @@ class CandyClient:
         self.interface_type = interface_type
         self.remaining_time_in_minutes = remaining_time_in_minutes
         self.delay_in_hours = delay_in_hours
+        self.idle_delay_sentinel = idle_delay_sentinel
         self.strict_legacy_statistics_prepare = strict_legacy_statistics_prepare
         self.is_dishwasher: bool = False
         self._lock = asyncio.Lock()
@@ -432,6 +435,7 @@ class CandyClient:
                 resp_json["statusLavatrice"],
                 remaining_time_in_minutes=self.remaining_time_in_minutes,
                 delay_in_hours=self.delay_in_hours,
+                idle_delay_sentinel=self.idle_delay_sentinel,
             )
         elif "statusForno" in resp_json:
             status = OvenStatus.from_json(resp_json["statusForno"])

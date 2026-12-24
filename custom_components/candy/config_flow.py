@@ -98,9 +98,9 @@ from .helpers import (
     is_dualtech,
     is_dualtech_dryer,
     is_washer_dryer,
-    supports_local_cbdo_compatibility,
     supports_scheduled_checkup,
 )
+from .model_profiles import supports_local_cbdo_compatibility
 
 _LOGGER = logging.getLogger(__name__)
 

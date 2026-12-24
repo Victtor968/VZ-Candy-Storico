@@ -27,7 +27,6 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from custom_components.candy import (
     DOMAIN,
     SCAN_INTERVAL_ACTIVE,
-    SCAN_INTERVAL_ACTIVE_TESTED_WASHER,
     SCAN_INTERVAL_RESTING,
     SCAN_INTERVAL_RESTING_DISHWASHER,
 )
@@ -537,8 +536,16 @@ async def test_no_get_uses_retryable_exception(
         assert reads.await_count == 2
 
 
+@pytest.mark.parametrize(
+    ("model", "expected_remaining", "expected_interval"),
+    [("CBDO485TWME/1-S", 14, 20), ("OTHER", 0, 60)],
+)
 async def test_tested_washer_uses_minutes_and_active_poll_interval(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    model: str,
+    expected_remaining: int,
+    expected_interval: int,
 ) -> None:
     """Scope the faster cadence and minute-based telemetry to the tested model."""
     entry = await init_integration(
@@ -547,14 +554,14 @@ async def test_tested_washer_uses_minutes_and_active_poll_interval(
         _STATUS_WASH_RUNNING.replace('"RemTime": "2700"', '"RemTime": "14"'),
         statistics_response=_STATS_MOCK,
         extra_config_data={
-            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_DEVICE_MODEL: model,
             CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
         },
     )
     coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR]
     await coordinator.async_refresh()
-    assert coordinator.data.remaining_minutes == 14
-    assert coordinator.update_interval == SCAN_INTERVAL_ACTIVE_TESTED_WASHER
+    assert coordinator.data.remaining_minutes == expected_remaining
+    assert coordinator.update_interval == timedelta(seconds=expected_interval)
     assert coordinator.status_fresh
 
 

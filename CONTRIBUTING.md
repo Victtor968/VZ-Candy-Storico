@@ -42,13 +42,14 @@ run `make setup` again after cleaning.
 
 ## Appliance compatibility changes
 
-Describe the exact model and interface when adding a firmware-specific
-conversion or command. The CBDO485TWME/1-S telemetry profile is selected
-from exact metadata or the eligible local read-only option in
-`is_verified_cbdo_washer`. Telemetry and the combined-cycle builder share
-`matches_cbdo_model` for the metadata match. The builder also checks the
-program type and allowed drying targets. If extending
-this logic, keep model identification and write capability distinct.
+Keep firmware-specific settings in
+[model_profiles.py](custom_components/candy/model_profiles.py) and document the
+exact model and interface. The CBDO485TWME/1-S profile controls telemetry units,
+delayed-start timing, polling, error and statistics reporting, and combined-cycle
+drying targets. Telemetry can use exact appliance metadata or the eligible
+local read-only option. The command builder requires exact metadata and checks
+that the selected program and drying target support the combined cycle.
+
 Test the matched model, a different model with the same interface, and
 the local read-only selection. Use the appliance's confirmed state to
 validate a programming change. [CBDO test record](docs/collaudo-cbdo.md)

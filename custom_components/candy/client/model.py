@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..model_profiles import HOURLY_DELAY_IDLE_SENTINEL
+
 _PROGRAM_NAMES: dict[str, dict[str, str]] = json.loads(
     (Path(__file__).parent / "program_names.json").read_text(encoding="utf-8")
 )
@@ -168,12 +170,12 @@ class WashingMachineStatus:
         *,
         remaining_time_in_minutes: bool = False,
         delay_in_hours: bool = False,
+        idle_delay_sentinel: int | None = HOURLY_DELAY_IDLE_SENTINEL,
     ):
         machine_state = MachineState.from_code(int(json["MachMd"]))
         delay = int(json["DelVal"]) if "DelVal" in json else None
         if delay is not None and delay_in_hours:
-            if delay == 255 and machine_state == MachineState.IDLE:
-                # The CBDO reports an unset delay as 255 while idle.
+            if delay == idle_delay_sentinel and machine_state == MachineState.IDLE:
                 delay = 0
             else:
                 delay *= 60
