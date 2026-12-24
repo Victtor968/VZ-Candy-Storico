@@ -2,7 +2,8 @@
 
 ## Perimetro e integrità
 
-- Revisione di partenza `27d8cf0da986766918c3d60682841541ff449d9d`, commit di riferimento della PR #1.
+- Revisione di partenza `27d8cf0da986766918c3d60682841541ff449d9d`, versione della PR #1 al momento della verifica.
+- I risultati dopo le correzioni si riferiscono a `1addc1b`. Il [collaudo del refactoring successivo](riduzione-diff-upstream.md) riporta le misure di `32fec83`.
 - Ramo locale dedicato `codex/audit-regression-fixes`.
 - Archivio delle evidenze `EVIDENZE_COLLAUDO_HA_CODE_AUDITOR_RC3.zip`, SHA-256 `c9bd0fb82f13ec999adb8064bf7683486b0d35946c996122c1626912e51a60b8`. Verifica CRC riuscita.
 - I test originali `test_auditor_acceptance.py` (24 casi) e `test_auditor_queue.py` (1 caso) sono stati estratti senza modifiche e verificati prima di eseguirli. SHA-256 rispettivamente `88ac14bc411a482bf16c8b59f5ead1c583d14152556644c4f5ffc14a1e3d6f8a` e `ef302ef9abff0b2995022b041094197299cd30662be690c4272ea0a24aa63136`.

@@ -194,6 +194,8 @@ normale.
 
 - [Collaudo sulla Candy CBDO485TWME/1-S](collaudo-cbdo.md) per ciclo combinato, partenza ritardata e revisione installata.
 - [Storico dei collaudi](storico-collaudi.md) per le prime prove, le revisioni e i risultati storici della CI.
+- [Verifiche HA Code Auditor RC3](collaudo-auditor-rc3.md) per i difetti riprodotti su entrambe le versioni di Home Assistant e i test di regressione.
+- [Confronto con il progetto originale](riduzione-diff-upstream.md) per le modifiche ai file condivisi e i limiti della simulazione di aggiornamento.
 - [Guida alla pipeline](ci.md) per test ripetibili in Docker e verifiche del pacchetto.
 
 ## 7. Sviluppo, crediti e licenza
