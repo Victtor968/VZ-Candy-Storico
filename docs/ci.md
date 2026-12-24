@@ -115,8 +115,9 @@ python3 scripts/package_release.py --output-dir /tmp/vz-candy-package
 The second command reads the committed files from `HEAD` and creates a local
 ZIP. The full HACS check runs on GitHub because it needs repository metadata
 and an accessible commit. A passing package check covers package structure and
-metadata. Hardware and Marketplace installation results are tracked
-separately in the [Italian validation record](VZ-Candy-IT.md).
+metadata. See the [CBDO485TWME/1-S hardware record](collaudo-cbdo.md) and
+the [Marketplace migration status](distribution.md#marketplace-and-hacs)
+for the remaining installation checks.
 
 ## Release gate
 

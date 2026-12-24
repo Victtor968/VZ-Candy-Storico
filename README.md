@@ -6,7 +6,7 @@
 - **Fork maintainer:** [Vittorio Zacca (@Victtor968)](https://github.com/Victtor968).
 - **Fork support:** [VZ-Candy issues](https://github.com/Victtor968/VZ-Candy/issues). For the original integration, use the [upstream repository](https://github.com/bigmoby/home-assistant-candy).
 
-> **🇮🇹 VZ-Candy — fork indipendente:** mantenuto da Vittorio Zacca, a partire dal lavoro originale di Olivér Falvai e Fabio Mauro. [Guida italiana, installazione, diagnostica e collaudo](docs/VZ-Candy-IT.md).
+> **🇮🇹 VZ-Candy — fork indipendente:** mantenuto da Vittorio Zacca, a partire dal lavoro originale di Olivér Falvai e Fabio Mauro. [Guida italiana all'installazione e all'utilizzo](docs/VZ-Candy-IT.md).
 >
 > **Development and testing only.** No stable fork release has been published. The features and compatibility tables below are inherited from upstream; they do not imply that every model has been retested on VZ-Candy. The fork uses the existing integration domain `candy`; do not install both implementations on the same instance.
 
@@ -21,9 +21,10 @@ run attached to that commit or pull request.
 
 VZ-Candy integrates compatible Candy, Haier and Hoover Simply-Fi appliances
 with Home Assistant. The [CI matrix](docs/ci.md) tests Home Assistant 2025.10.4
-and 2026.12.3. The [Italian guide](docs/VZ-Candy-IT.md) records the hardware
-checks performed on the Candy CBDO485TWME/1-S, including a
-[completed wash-and-dry cycle and separate delayed-start tests](docs/collaudo-cbdo.md).
+and 2026.12.3. The [CBDO485TWME/1-S hardware record](docs/collaudo-cbdo.md)
+covers a completed wash-and-dry cycle and separate delayed-start tests.
+The [validation history](docs/storico-collaudi.md) records earlier appliance
+tests and CI runs.
 ---
 
 ## ✨ Features
