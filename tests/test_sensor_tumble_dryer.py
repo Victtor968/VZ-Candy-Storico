@@ -1,9 +1,9 @@
 from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry, entity_registry
-from pytest_homeassistant_custom_component.common import MockConfigEntry, load_fixture
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from homeassistant.helpers import area_registry, device_registry, entity_registry
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy.client import TumbleDryerProgram
 from custom_components.candy.const import CONF_KEY_PROGRAM_LANGUAGE, CONF_KEY_PROGRAMS
@@ -185,7 +185,9 @@ async def test_main_sensor_device_info(
     assert device
     assert device.manufacturer == "Candy"
     assert device.name == "Tumble dryer"
-    assert device.suggested_area == "Bathroom"
+    assert device.area_id is not None
+    area = area_registry.async_get(hass).async_get_area(device.area_id)
+    assert area is not None and area.name == "Bathroom"
 
 
 async def test_sensors_device_info(

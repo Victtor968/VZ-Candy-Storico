@@ -5,46 +5,67 @@ on:
     tags:
       - "v*.*.*"
 
+permissions:
+  contents: read
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  test:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/test-matrix.yml
+
+  packages:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/package-validation.yml
+
   release:
     name: "Attach Release Assets"
-    runs-on: "ubuntu-latest"
+    needs: [test, packages]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
 
     steps:
-      - name: "Checkout the repository"
-        uses: "actions/checkout@v5.0.0"
+      - name: Checkout the tested commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - name: "Get version from tag"
-        id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
-
-      - name: "Verify manifest version matches tag"
+      - name: Build and verify the tagged package
+        id: package
         run: |
-          MANIFEST_VERSION=$(python -c "import json; print(json.load(open('custom_components/candy/manifest.json'))['version'])")
-          TAG_VERSION=${{ steps.version.outputs.version }}
-          echo "manifest: $MANIFEST_VERSION  tag: $TAG_VERSION"
-          if [ "$MANIFEST_VERSION" != "$TAG_VERSION" ]; then
-            echo "❌ Version mismatch: manifest.json has $MANIFEST_VERSION but tag is $TAG_VERSION"
+          package=$(python3 scripts/package_release.py \
+            --tag "$GITHUB_REF_NAME" --output-dir "$RUNNER_TEMP/candy-release")
+          echo "path=$package" >> "$GITHUB_OUTPUT"
+
+      - name: Confirm the tag still points to the tested commit
+        id: target
+        run: |
+          tag_ref="refs/tags/$GITHUB_REF_NAME"
+          refs=$(git ls-remote --exit-code origin "$tag_ref" "$tag_ref^{}")
+          remote_commit=$(awk -v ref="$tag_ref" '
+            $2 == ref { direct = $1 }
+            $2 == ref "^{}" { peeled = $1 }
+            END { print (peeled != "" ? peeled : direct) }
+          ' <<< "$refs")
+          commit=$(git rev-parse HEAD)
+          if [ "$remote_commit" != "$commit" ]; then
+            echo "The release tag does not point to the tested commit."
             exit 1
           fi
-          echo "✅ Versions match: $MANIFEST_VERSION"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
-      - name: "Create release zip"
-        run: |
-          cd custom_components
-          zip -r ../candy-${{ steps.version.outputs.version }}.zip candy/
-          cd ..
-          echo "Created candy-${{ steps.version.outputs.version }}.zip"
-
-      - name: "Upload Release Assets"
-        uses: "softprops/action-gh-release@v2"
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.ref_name }}
-          files: candy-${{ steps.version.outputs.version }}.zip
+          target_commitish: ${{ steps.target.outputs.commit }}
+          files: ${{ steps.package.outputs.path }}
+          fail_on_unmatched_files: true
+          overwrite_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,9 +1,11 @@
+import asyncio
+import logging
 from unittest.mock import patch
 
 import aiohttp
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import pytest
-from pytest_homeassistant_custom_component.common import load_fixture
+from pytest_homeassistant.common import load_fixture
 
 from custom_components.candy.client import (
     DEFAULT_CLIENT_TIMEOUT,
@@ -235,6 +237,236 @@ async def test_send_command_error_response(hass, aioclient_mock):
     )
     with pytest.raises(ValueError, match="Write command failed"):
         await client.send_command("Write=1")
+
+
+@pytest.mark.parametrize("response", ["ERROR", "NO GET"])
+@pytest.mark.parametrize("encoding", ["json", "text", "encrypted"])
+async def test_send_command_rejects_firmware_error(
+    hass, aioclient_mock, response, encoding
+):
+    """Report a firmware rejection even when the HTTP response is successful."""
+    body = f'{{"response":"{response}"}}'
+    if encoding == "text":
+        body = f" {response}\x00"
+    elif encoding == "encrypted":
+        body = _xor_encrypt(body, TEST_ENCRYPTION_KEY)
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text=body)
+    client = CandyClient(
+        async_get_clientsession(hass),
+        device_ip=TEST_IP,
+        encryption_key=TEST_ENCRYPTION_KEY,
+        use_encryption=encoding == "encrypted",
+        interface_type="3D_DUAL",
+    )
+    with pytest.raises(
+        aiohttp.ClientError, match=f"rejected the write command: {response}"
+    ):
+        await client.send_command("Write=1&StSt=1")
+    assert aioclient_mock.call_count == 1
+
+
+@pytest.mark.parametrize("body", ["", '{"response":"OK"}', "OK", "legacy reply"])
+async def test_send_command_preserves_success_responses(hass, aioclient_mock, body):
+    """Allow the empty and unstructured replies used by older firmware."""
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text=body)
+    client = CandyClient(
+        async_get_clientsession(hass),
+        device_ip=TEST_IP,
+        encryption_key=TEST_ENCRYPTION_KEY_EMPTY,
+        use_encryption=False,
+        interface_type="3D_DUAL",
+    )
+    await client.send_command("Write=1&StSt=1")
+    assert aioclient_mock.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "logged"),
+    [
+        ("0", "0"),
+        (2, "2"),
+        ("255", "255"),
+        (None, "null"),
+        ("private-status-value", "invalid"),
+    ],
+)
+async def test_washer_start_logs_only_first_returned_dry_target(
+    hass, aioclient_mock, caplog, raw, logged
+):
+    """Correlate the write with the first actual DryT without logging raw payloads."""
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-write.json", status=200, json={"response": "OK"}
+    )
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    replies = [
+        {"statusLavatrice": {"DryT": "9"}},
+        {"response": "NO GET"},
+        {"statusLavatrice": {"RemTime": "59"}},
+        {"statusLavatrice": {"DryT": raw, "Other": "private-payload"}},
+        {"statusLavatrice": {"DryT": "8"}},
+    ]
+    with patch.object(
+        client, "_fetch_and_decode_endpoint", side_effect=replies
+    ) as fetch:
+        await client.fetch_raw_status()
+        await client.send_washer_start(
+            "Write=1&StSt=1&PrNm=2&Option=2&Other=private-query"
+        )
+        for _ in replies[1:]:
+            await client.fetch_raw_status()
+    assert fetch.await_count == len(replies)
+    assert aioclient_mock.call_count == 1
+    messages = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    write, first = messages
+    attempt = write.split()[2]
+    assert write == (
+        f"Washer start {attempt} PrNm=2 Option=2 Dry=- outcome=http_200_without_rejection"
+    )
+    assert first == f"Washer start {attempt} first_DryT={logged}"
+
+
+@pytest.mark.parametrize("response", ["ERROR", "NO GET"])
+async def test_washer_start_logs_rejection_and_subsequent_dry_target(
+    hass, aioclient_mock, caplog, response
+):
+    """Preserve the write exception and correlate the normal post-write read."""
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-write.json", status=200, json={"response": response}
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json", json={"statusLavatrice": {"DryT": 0}}
+    )
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    with pytest.raises(aiohttp.ClientError, match=response):
+        await client.send_washer_start("Write=1&StSt=1&PrNm=2&Option=2")
+    await client.fetch_raw_status()
+    write, first = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    attempt = write.split()[2]
+    assert write.endswith(f"outcome=firmware_rejected:{response}")
+    assert first == f"Washer start {attempt} first_DryT=0"
+    assert aioclient_mock.call_count == 2
+
+
+async def test_washer_start_does_not_log_late_dry_target(hass, aioclient_mock, caplog):
+    """Do not attribute unrelated later telemetry to an old command."""
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text="")
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json", json={"statusLavatrice": {"DryT": 2}}
+    )
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    with patch("custom_components.candy.client.monotonic", side_effect=[100, 220]):
+        await client.send_washer_start("Write=1&StSt=1&PrNm=2&Option=2")
+        await client.fetch_raw_status()
+    await client.fetch_raw_status()
+    write, first = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    assert first == f"Washer start {write.split()[2]} first_DryT=not_observed"
+
+
+async def test_washer_start_logging_excludes_transport_error_details(hass, caplog):
+    """A network failure is reported without exposing an address or full exception."""
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    with (
+        patch.object(
+            client, "send_command", side_effect=TimeoutError("private-address")
+        ),
+        pytest.raises(TimeoutError),
+    ):
+        await client.send_washer_start("Write=1&StSt=1&PrNm=2&Option=2")
+    (message,) = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    assert message.endswith("outcome=error:TimeoutError")
+    assert "private-address" not in message
+
+
+async def test_washer_start_logs_http_status_without_response_body(
+    hass, aioclient_mock, caplog
+):
+    """Expose the HTTP status in the diagnostic without copying a response body."""
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-write.json", status=503, text="private-response"
+    )
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    with pytest.raises(ValueError, match="HTTP 503"):
+        await client.send_washer_start("Write=1&StSt=1&PrNm=2&Option=2")
+    (message,) = [rec.getMessage() for rec in caplog.records if rec.name == logger]
+    assert message.endswith("outcome=http_error:503")
+    assert "private-response" not in message
+
+
+async def test_washer_start_logging_is_opt_in(hass, aioclient_mock, caplog):
+    """A normal start sends one write and leaves the diagnostic inactive."""
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.INFO, logger=logger)
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text="")
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    await client.send_washer_start("Write=1&StSt=1&PrNm=2&Option=2")
+    assert aioclient_mock.call_count == 1
+    assert client._pending_washer_start is None
+    assert [rec for rec in caplog.records if rec.name == logger] == []
+
+
+async def test_new_washer_start_closes_previous_diagnostic(
+    hass, aioclient_mock, caplog
+):
+    """Correlate the next DryT only with the most recent start."""
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text="")
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json", json={"statusLavatrice": {"DryT": 3}}
+    )
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    await client.send_washer_start("Write=1&StSt=1&PrNm=2&Option=2")
+    await client.send_washer_start("Write=1&StSt=1&PrNm=2&Option=3")
+    await client.fetch_raw_status()
+    first, superseded, second, observed = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    first_id = first.split()[2]
+    second_id = second.split()[2]
+    assert first_id != second_id
+    assert superseded == f"Washer start {first_id} first_DryT=not_observed"
+    assert observed == f"Washer start {second_id} first_DryT=3"
+    assert aioclient_mock.call_count == 3
+
+
+async def test_cancelled_washer_start_does_not_arm_dry_target_diagnostic(
+    hass, aioclient_mock, caplog
+):
+    """Preserve cancellation and leave a later status unrelated to the start."""
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json", json={"statusLavatrice": {"DryT": 2}}
+    )
+    client = CandyClient(async_get_clientsession(hass), TEST_IP, "", False, "3D_DUAL")
+    with (
+        patch.object(client, "send_command", side_effect=asyncio.CancelledError),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await client.send_washer_start("Write=1&StSt=1&PrNm=2&Option=2")
+    await client.fetch_raw_status()
+    (message,) = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    assert message.endswith("outcome=cancelled")
 
 
 async def test_fetch_statistics_encrypted_empty_key(hass, aioclient_mock):
@@ -475,7 +707,9 @@ async def test_fetch_all_endpoints_success(hass, aioclient_mock):
 
 async def test_fetch_all_endpoints_read_error(hass, aioclient_mock):
     """Test fetch_all_endpoints handles unreachable device on initial read."""
-    aioclient_mock.get(f"http://{TEST_IP}/http-read.json", status=500)
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json", status=500, text="private-body-test-only"
+    )
 
     client = CandyClient(
         async_get_clientsession(hass),
@@ -485,7 +719,12 @@ async def test_fetch_all_endpoints_read_error(hass, aioclient_mock):
         interface_type="",
     )
     endpoints = await client.fetch_all_endpoints()
-    assert "error" in endpoints["http-read.json"]
+    assert (
+        endpoints["http-read.json"]["error"]
+        == "Error fetching /http-read.json: ValueError"
+    )
+    assert TEST_IP not in repr(endpoints)
+    assert "private-body-test-only" not in repr(endpoints)
     assert "http-config.json" not in endpoints
     assert endpoints["http-getStatistics.json"] == {
         "status": "Skipped: device is unreachable"
@@ -513,7 +752,12 @@ async def test_fetch_all_endpoints_stats_error(hass, aioclient_mock):
     """Test fetch_all_endpoints records errors when statistics fetch fails."""
     telemetry = {"statusLavatrice": {"MachMd": "2"}}
     aioclient_mock.get(f"http://{TEST_IP}/http-read.json", json=telemetry)
-    aioclient_mock.get(f"http://{TEST_IP}/http-prepareStatistics.json", status=500)
+    aioclient_mock.get(f"http://{TEST_IP}/http-prepareStatistics.json", status=200)
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-getStatistics.json",
+        status=500,
+        text="private-stats-test-only",
+    )
 
     client = CandyClient(
         async_get_clientsession(hass),
@@ -525,7 +769,12 @@ async def test_fetch_all_endpoints_stats_error(hass, aioclient_mock):
     endpoints = await client.fetch_all_endpoints()
     assert endpoints["http-read.json"] == telemetry
     assert "http-config.json" not in endpoints
-    assert "error" in endpoints["http-getStatistics.json"]
+    assert (
+        endpoints["http-getStatistics.json"]["error"]
+        == "Error fetching statistics: ValueError"
+    )
+    assert TEST_IP not in repr(endpoints)
+    assert "private-stats-test-only" not in repr(endpoints)
 
 
 async def test_fetch_all_endpoints_non_stats_appliance(hass, aioclient_mock):

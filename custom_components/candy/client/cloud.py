@@ -240,10 +240,11 @@ def _match_appliance(
             break
 
     if matched is None:
-        if len(appliances) == 1:
+        if len(appliances) == 1 and not appliances[0].get("appliance", {}).get(
+            "current_status_parameters", {}
+        ).get("ip_address"):
             _LOGGER.debug(
-                "Could not match appliance by IP %s; using the only registered appliance",
-                device_ip,
+                "Cloud appliance has no reported IP; using the only registered appliance"
             )
             matched = appliances[0].get("appliance", {})
         else:

@@ -52,6 +52,7 @@ from .const import (
     UNIQUE_ID_WASH_TOTAL_CYCLES,
     VALUE_TO_DRY_TARGET,
 )
+from .statistics import last_counter_state as _last_counter_state
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -194,16 +195,16 @@ def wash_device_name(config_entry: ConfigEntry) -> str:
 
 
 def wash_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    return device_info_for(
+    return _device_info(
         config_entry, wash_device_name(config_entry), SUGGESTED_AREA_BATHROOM
     )
 
 
 def dishwasher_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    return device_info_for(config_entry, DEVICE_NAME_DISHWASHER, SUGGESTED_AREA_KITCHEN)
+    return _device_info(config_entry, DEVICE_NAME_DISHWASHER, SUGGESTED_AREA_KITCHEN)
 
 
-def device_info_for(
+def _device_info(
     config_entry: ConfigEntry, name: str, suggested_area: str
 ) -> DeviceInfo:
     """Build DeviceInfo without deprecated mapping access."""
@@ -232,10 +233,11 @@ def device_info_for(
     )
 
 
+device_info_for = _device_info
+
+
 def dryer_device_info(config_entry: ConfigEntry) -> DeviceInfo:
-    return device_info_for(
-        config_entry, DEVICE_NAME_TUMBLE_DRYER, SUGGESTED_AREA_BATHROOM
-    )
+    return _device_info(config_entry, DEVICE_NAME_TUMBLE_DRYER, SUGGESTED_AREA_BATHROOM)
 
 
 def get_appliance_error_notification_strings(
@@ -439,23 +441,18 @@ def restore_last_known_statistics(
     config_entry_id: str,
     is_dishwasher: bool,
 ) -> WashingMachineStatistics | DishwasherStatistics | None:
-    """Read the persisted total-cycles value from HA's state machine.
-
-    Returns a WashingMachineStatistics or DishwasherStatistics populated from the
-    last known sensor state, or None if the entity was never registered or its state
-    is not a valid integer.
-    """
+    """Recover counters from registered sensors before a new firmware read."""
     registry = er.async_get(hass)
     if is_dishwasher:
         unique_id = UNIQUE_ID_DISHWASHER_TOTAL_CYCLES.format(config_entry_id)
         entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
         if entity_id is None:
             return None
-        state = hass.states.get(entity_id)
-        if state is None or not state.state.isdigit():
+        state = _last_counter_state(hass, entity_id)
+        if state is None:
             return None
         _LOGGER.debug(
-            "Restored total_cycles from HA state machine: %s = %s",
+            "Restored total_cycles from HA sensor state: %s = %s",
             entity_id,
             state.state,
         )
@@ -465,11 +462,11 @@ def restore_last_known_statistics(
     entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
     wash_cycles: int | None = None
     if entity_id is not None:
-        state = hass.states.get(entity_id)
-        if state is not None and state.state.isdigit():
+        state = _last_counter_state(hass, entity_id)
+        if state is not None:
             wash_cycles = int(state.state)
             _LOGGER.debug(
-                "Restored total_cycles from HA state machine: %s = %s",
+                "Restored total_cycles from HA sensor state: %s = %s",
                 entity_id,
                 state.state,
             )
@@ -481,14 +478,14 @@ def restore_last_known_statistics(
     synthetic_cycles = 0
     has_dry_cycles = False
     if dry_entity_id is not None:
-        dry_state = hass.states.get(dry_entity_id)
-        if dry_state is not None and dry_state.state.isdigit():
+        dry_state = _last_counter_state(hass, dry_entity_id)
+        if dry_state is not None:
             dry_cycles = int(dry_state.state)
             cotton_cycles = int(dry_state.attributes.get("cotton_cycles", 0))
             synthetic_cycles = int(dry_state.attributes.get("synthetic_cycles", 0))
             has_dry_cycles = True
             _LOGGER.debug(
-                "Restored total_drying_cycles from HA state machine: %s = %s",
+                "Restored total_drying_cycles from HA sensor state: %s = %s",
                 dry_entity_id,
                 dry_state.state,
             )

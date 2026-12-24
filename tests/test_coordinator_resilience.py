@@ -15,17 +15,18 @@ import json
 from unittest.mock import patch
 
 import aiohttp
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import (
     DOMAIN,
     SCAN_INTERVAL_ACTIVE,
-    SCAN_INTERVAL_ACTIVE_TESTED_WASHER,
     SCAN_INTERVAL_RESTING,
     SCAN_INTERVAL_RESTING_DISHWASHER,
 )
@@ -44,10 +45,13 @@ from custom_components.candy.client.model import (
 from custom_components.candy.const import (
     CONF_KEY_DEVICE_MODEL,
     CONF_KEY_INTERFACE_TYPE,
+    CONF_KEY_IS_WASHER_DRYER,
     CONF_KEY_MAINTENANCE_ENABLED,
     DATA_KEY_COORDINATOR,
     DATA_KEY_STATS_COORDINATOR,
     DATA_KEY_WRITE_PENDING,
+    UNIQUE_ID_WASH_DRY_TOTAL_CYCLES,
+    UNIQUE_ID_WASH_TOTAL_CYCLES,
 )
 
 from .common import TEST_IP, init_integration
@@ -532,8 +536,16 @@ async def test_no_get_uses_retryable_exception(
         assert reads.await_count == 2
 
 
+@pytest.mark.parametrize(
+    ("model", "expected_remaining", "expected_interval"),
+    [("CBDO485TWME/1-S", 14, 20), ("OTHER", 0, 60)],
+)
 async def test_tested_washer_uses_minutes_and_active_poll_interval(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    model: str,
+    expected_remaining: int,
+    expected_interval: int,
 ) -> None:
     """Scope the faster cadence and minute-based telemetry to the tested model."""
     entry = await init_integration(
@@ -542,14 +554,14 @@ async def test_tested_washer_uses_minutes_and_active_poll_interval(
         _STATUS_WASH_RUNNING.replace('"RemTime": "2700"', '"RemTime": "14"'),
         statistics_response=_STATS_MOCK,
         extra_config_data={
-            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_DEVICE_MODEL: model,
             CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
         },
     )
     coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR]
     await coordinator.async_refresh()
-    assert coordinator.data.remaining_minutes == 14
-    assert coordinator.update_interval == SCAN_INTERVAL_ACTIVE_TESTED_WASHER
+    assert coordinator.data.remaining_minutes == expected_remaining
+    assert coordinator.update_interval == timedelta(seconds=expected_interval)
     assert coordinator.status_fresh
 
 
@@ -710,7 +722,7 @@ async def test_rejected_statistics_prepare_skips_get(
         text=reply,
     )
     with pytest.raises(CandyStatisticsPrepareRejected):
-        await client.fetch_raw_statistics()
+        await client.statistics_with_retry()
     assert aioclient_mock.call_count == 1
 
 
@@ -763,7 +775,166 @@ async def test_rejected_statistics_prepare_keeps_confirmed_telemetry(
     ):
         await statistics.async_refresh()
     assert statistics.data.total_cycles == 51
+    assert statistics.statistics_prepare_rejected
     assert coordinator.last_successful_read == previous_read
     assert coordinator.status_fresh
     assert not coordinator.statistics_pending
     assert data.get(DATA_KEY_WRITE_PENDING, 0) == 0
+
+
+async def test_rejected_statistics_initially_unknown_then_recovers(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A rejected preparation must not fabricate a zero or invalidate status."""
+    with patch.object(
+        CandyClient,
+        "statistics_with_retry",
+        side_effect=CandyStatisticsPrepareRejected(
+            "Appliance rejected prepareStatistics"
+        ),
+    ):
+        entry = await init_integration(
+            hass,
+            aioclient_mock,
+            _STATUS_WASH_IDLE,
+            statistics_response='{"statusCounters":{"Temp0to30":"51"}}',
+            extra_config_data={
+                CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+                CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+            },
+        )
+    data = hass.data[DOMAIN][entry.entry_id]
+    statistics = data[DATA_KEY_STATS_COORDINATOR]
+    coordinator = data[DATA_KEY_COORDINATOR]
+    assert statistics.data is None
+    assert statistics.statistics_prepare_rejected
+    assert coordinator.status_fresh
+    assert not coordinator.statistics_pending
+
+    await statistics.async_refresh()
+    assert statistics.data.total_cycles == 51
+    assert not statistics.statistics_prepare_rejected
+
+
+@pytest.mark.parametrize(
+    ("model", "expect_warning"), [("CBDO485TWME/1-S", False), ("OTHER", True)]
+)
+async def test_code_255_preserved_without_false_warning_for_verified_model(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    model: str,
+    expect_warning: bool,
+) -> None:
+    """Do not hide unknown codes on other models or interpret 255 as zero."""
+    raw = json.loads(_STATUS_WASH_IDLE)
+    raw["statusLavatrice"]["Err"] = "255"
+    with (
+        patch("custom_components.candy.pn_async_create") as notify,
+        patch("custom_components.candy._LOGGER.warning") as warn,
+    ):
+        await init_integration(
+            hass,
+            aioclient_mock,
+            json.dumps(raw),
+            statistics_response='{"statusCounters":{"Temp0to30":"51"}}',
+            extra_config_data={
+                CONF_KEY_DEVICE_MODEL: model,
+                CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+            },
+        )
+    assert (
+        any(
+            call.args == ("Unknown washing machine error code: %s", 255)
+            for call in warn.call_args_list
+        )
+        is expect_warning
+    )
+    assert not notify.called
+
+
+async def test_rejected_statistics_restores_confirmed_washer_dryer_counters(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Reload with rejected statistics preserves the last confirmed wash/dry totals."""
+    entry = await init_integration(
+        hass,
+        aioclient_mock,
+        _STATUS_WASH_IDLE,
+        statistics_response=(
+            '{"statusCounters":{"Temp0to30":"51","DryCotton60":"2","DrySynt60":"3"}}'
+        ),
+        extra_config_data={
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+            CONF_KEY_IS_WASHER_DRYER: True,
+        },
+    )
+    registry = er.async_get(hass)
+    wash_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, UNIQUE_ID_WASH_TOTAL_CYCLES.format(entry.entry_id)
+    )
+    dry_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, UNIQUE_ID_WASH_DRY_TOTAL_CYCLES.format(entry.entry_id)
+    )
+    assert wash_id and dry_id
+    assert hass.states.get(wash_id).state == "51"
+    assert hass.states.get(dry_id).attributes["cotton_cycles"] == 2
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json?encrypted=0", text=_STATUS_WASH_IDLE
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-prepareStatistics.json?encrypted=0",
+        text='{"response":"ERROR"}',
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id][DATA_KEY_STATS_COORDINATOR]
+    await coordinator.async_refresh()
+
+    wash = hass.states.get(wash_id)
+    dry = hass.states.get(dry_id)
+    assert wash is not None and dry is not None
+    assert wash.state == "51" and dry.state == "5"
+    assert wash.attributes["statistics_status"] == "firmware_rejected_cached"
+    assert dry.attributes["cotton_cycles"] == 2
+    assert dry.attributes["synthetic_cycles"] == 3
+    assert coordinator.data.total_drying_cycles == 5
+    assert not any(
+        "http-getStatistics.json" in str(call[1]) for call in aioclient_mock.mock_calls
+    )
+
+
+async def test_initial_no_get_defers_setup_until_telemetry_recovers(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
+) -> None:
+    """A first NO GET never registers synthetic, confirmed appliance telemetry."""
+    entry = await init_integration(
+        hass, aioclient_mock, '{"response":"NO GET"}', statistics_response=_STATS_MOCK
+    )
+    registry = er.async_get(hass)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not er.async_entries_for_config_entry(registry, entry.entry_id)
+    assert entry.entry_id not in hass.data.get(DOMAIN, {})
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-read.json?encrypted=0", text=_STATUS_WASH_IDLE
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-prepareStatistics.json?encrypted=0",
+        text='{"response":"SUCCESS"}',
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-getStatistics.json?encrypted=0", text=_STATS_MOCK
+    )
+    freezer.tick(delta=timedelta(seconds=6))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert er.async_entries_for_config_entry(registry, entry.entry_id)
+    assert hass.data[DOMAIN][entry.entry_id][DATA_KEY_COORDINATOR].status_fresh

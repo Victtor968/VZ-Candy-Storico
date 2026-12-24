@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.helpers import device_registry as dr
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.candy import CONF_KEY_USE_ENCRYPTION
 from custom_components.candy.client import supports_dishwasher_statistics
@@ -41,6 +41,8 @@ from custom_components.candy.helpers import (
     wash_device_info,
     wash_device_name,
 )
+
+from .common import device_properties
 
 
 @pytest.mark.parametrize(
@@ -84,8 +86,7 @@ def test_wash_device_info_with_mac_address():
             CONF_KEY_MAC_ADDRESS: "AA:BB:CC:DD:EE:FF",
         },
     )
-    info = wash_device_info(entry)
-    assert "connections" in info
+    info = device_properties(wash_device_info(entry))
     assert (dr.CONNECTION_NETWORK_MAC, "AA:BB:CC:DD:EE:FF") in info["connections"]
 
 
@@ -102,7 +103,7 @@ def test_wash_device_info_full_control():
             CONF_KEY_PURCHASE_DATE: "2024-01-15",
         },
     )
-    info = wash_device_info(entry)
+    info = device_properties(wash_device_info(entry))
     assert info["model"] == "RO41274DWMSE"
     assert info["serial_number"] == "SN123456"
     assert "hw_version" not in info
@@ -120,7 +121,7 @@ def test_wash_device_info_washer_dryer_hoover():
         },
     )
     assert wash_device_name(entry) == "Washer dryer"
-    info = wash_device_info(entry)
+    info = device_properties(wash_device_info(entry))
     assert info["name"] == "Washer dryer"
     assert info["manufacturer"] == "Hoover"
 
@@ -353,7 +354,7 @@ def test_dryer_device_info():
             CONF_KEY_SERIAL_NUMBER: "SN999888",
         },
     )
-    info = dryer_device_info(entry)
+    info = device_properties(dryer_device_info(entry))
     assert info["name"] == "Tumble dryer"
     assert info["manufacturer"] == "Hoover"
     assert (dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66") in info["connections"]
@@ -366,7 +367,7 @@ def test_dryer_device_info_default_brand():
         domain=DOMAIN,
         data={CONF_KEY_BRAND: ""},
     )
-    info = dryer_device_info(entry)
+    info = device_properties(dryer_device_info(entry))
     assert info["manufacturer"] == "Candy"
 
 

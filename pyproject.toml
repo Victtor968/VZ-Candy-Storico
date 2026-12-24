@@ -5,21 +5,22 @@ build-backend = "setuptools.build_meta"
 [project]
 name        = "home-assistant-candy"
 version     = "1.8.0"
-license     = {text = "MIT License"}
+license     = "MIT"
+license-files = ["LICENSE.md"]
 description = "Candy Simply-Fi integration for Home Assistant"
 readme      = "README.md"
 authors     = [
-    {name = "Fabio Bigmoby Mauro", email = "bigmoby@example.com"}
+    {name = "Fabio Mauro"}
 ]
 keywords    = ["home", "automation", "candy"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: End Users/Desktop",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3.13",
-    "Topic :: Candy heat pump controller integration",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Home Automation",
 ]
 requires-python = ">=3.13.0"
 dependencies = [
@@ -33,7 +34,7 @@ dev = [
     "pytest>=8.4.2",
     "pytest-asyncio>=1.2.0",
     "pytest-cov>=7.0.0",
-    "ruff>=0.13.3",
+    "ruff==0.17.8",
     "ty==1.1.0",
     "pylint>=3.3.8",
     "pre-commit>=4.3.0",
@@ -58,7 +59,7 @@ test = [
     "syrupy>=4.9.1",
 ]
 lint = [
-    "ruff>=0.13.3",
+    "ruff==0.17.8",
     "ty==1.1.0",
     "pylint>=3.3.8",
     "black>=24.10.0",
@@ -68,15 +69,22 @@ lint = [
 ]
 
 [project.urls]
-"Homepage"    = "https://github.com/bigmoby/home-assistant-candy"
-"Source Code" = "https://github.com/bigmoby/home-assistant-candy"
-"Bug Reports" = "https://github.com/bigmoby/home-assistant-candy/issues"
+"Homepage"    = "https://github.com/Victtor968/VZ-Candy"
+"Source Code" = "https://github.com/Victtor968/VZ-Candy"
+"Bug Reports" = "https://github.com/Victtor968/VZ-Candy/issues"
 
 [tool.setuptools]
-packages = ["custom_components"]
 platforms = ["any"]
 zip-safe  = false
 include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["custom_components", "custom_components.candy", "custom_components.candy.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"custom_components.candy" = ["LICENSE.md", "*.json", "brand/*.png", "translations/*.json"]
+"custom_components.candy.client" = ["*.json"]
 
 [tool.pylint.MAIN]
 # Configured for minimum Python version >=3.13.0
@@ -203,6 +211,10 @@ runtime-typing = false
 [tool.pylint.CODE_STYLE]
 max-line-length-suggestions = 72
 
+[tool.coverage.report]
+# Match the display precision of the terminal and HTML reports.
+precision = 2
+
 [tool.ruff]
 required-version = ">=0.3.4"
 exclude = ["tools/simplyfi.py"]
@@ -229,11 +241,6 @@ ignore = [
 [tool.ruff.lint.flake8-pytest-style]
 fixture-parentheses = false
 mark-parentheses = false
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff.lint.isort]
 force-sort-within-sections = true

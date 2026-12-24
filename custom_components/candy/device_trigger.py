@@ -12,8 +12,8 @@ from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-import voluptuous as vol
 
+from . import validation as vol
 from .client import is_legacy_dishwasher
 from .client.model import (
     DishwasherStatistics,

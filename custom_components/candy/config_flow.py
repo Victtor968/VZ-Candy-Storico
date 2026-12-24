@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 import logging
-from typing import Any
+from typing import Any, cast
 
-import async_timeout
 from homeassistant import config_entries
 from homeassistant.components.network import async_get_source_ip
 from homeassistant.config_entries import ConfigFlowResult
@@ -21,8 +20,8 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
     SelectSelectorMode,
 )
-import voluptuous as vol
 
+from . import validation as vol
 from .client import (
     CandyClient,
     detect_encryption,
@@ -41,6 +40,7 @@ from .const import (
     CONF_INTEGRATION_TITLE,
     CONF_KEY_APPLIANCE_TYPE,
     CONF_KEY_BRAND,
+    CONF_KEY_CBDO485TWME_COMPATIBILITY,
     CONF_KEY_CHECKUP_ENABLED,
     CONF_KEY_CHECKUP_SCHEDULE,
     CONF_KEY_DEVICE_MODEL,
@@ -100,6 +100,7 @@ from .helpers import (
     is_washer_dryer,
     supports_scheduled_checkup,
 )
+from .model_profiles import supports_local_cbdo_compatibility
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -125,12 +126,6 @@ CLOUD_SCHEMA = vol.Schema(
 )
 
 MANUAL_IP_OPTION = "manual"
-
-MAINTENANCE_ENABLE_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_KEY_MAINTENANCE_ENABLED, default=False): bool,
-    }
-)
 
 CHECKUP_ENABLE_SCHEMA = vol.Schema(
     {
@@ -379,6 +374,35 @@ def apply_cloud_appliance_data(
     return new_data
 
 
+def _maintenance_enable_schema(config_data: Mapping[str, Any]) -> vol.Schema:
+    schema = {
+        vol.Required(
+            CONF_KEY_MAINTENANCE_ENABLED,
+            default=config_data.get(CONF_KEY_MAINTENANCE_ENABLED, False),
+        ): bool,
+    }
+    if supports_local_cbdo_compatibility(config_data):
+        schema[
+            vol.Required(
+                CONF_KEY_CBDO485TWME_COMPATIBILITY,
+                default=config_data.get(CONF_KEY_CBDO485TWME_COMPATIBILITY, False),
+            )
+        ] = bool
+    return vol.Schema(schema)
+
+
+def _save_local_cbdo_compatibility(
+    config_data: dict[str, Any], user_input: Mapping[str, Any]
+) -> None:
+    if (
+        supports_local_cbdo_compatibility(config_data)
+        and CONF_KEY_CBDO485TWME_COMPATIBILITY in user_input
+    ):
+        config_data[CONF_KEY_CBDO485TWME_COMPATIBILITY] = bool(
+            user_input[CONF_KEY_CBDO485TWME_COMPATIBILITY]
+        )
+
+
 class OptionsFlowHandler(config_entries.OptionsFlow):
     """Handle the options flow for the COG icon."""
 
@@ -621,17 +645,15 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Ask whether maintenance counters are enabled."""
         if user_input is None:
-            current = self.config_entry.data.get(CONF_KEY_MAINTENANCE_ENABLED, False)
             return self.async_show_form(
                 step_id="maintenance",
-                data_schema=vol.Schema(
-                    {vol.Required(CONF_KEY_MAINTENANCE_ENABLED, default=current): bool}
-                ),
+                data_schema=_maintenance_enable_schema(self.config_entry.data),
             )
         self._pending_data = dict(self.config_entry.data)
         self._pending_data[CONF_KEY_MAINTENANCE_ENABLED] = user_input[
             CONF_KEY_MAINTENANCE_ENABLED
         ]
+        _save_local_cbdo_compatibility(self._pending_data, user_input)
         interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
         is_dryer = self.config_entry.data.get(CONF_KEY_IS_TUMBLE_DRYER, False)
         can_checkup = self.config_entry.data.get(
@@ -929,7 +951,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         errors: dict[str, str] = {}
         try:
-            async with async_timeout.timeout(30):
+            async with asyncio.timeout(30):
                 appliance = await fetch_appliance_data(
                     session=async_get_clientsession(self.hass),
                     email=user_input["email"],
@@ -1086,7 +1108,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 source_ip = await async_get_source_ip(self.hass)
                 if source_ip:
                     subnet = _get_local_subnet(source_ip)
-                    async with async_timeout.timeout(15):
+                    async with asyncio.timeout(15):
                         self._discovered = await discover_devices(session, subnet)
             except Exception:  # pylint: disable=broad-except
                 _LOGGER.debug("LAN discovery failed, falling back to manual entry")
@@ -1136,10 +1158,20 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
 
     async def _configure_local(self, ip: str) -> ConfigFlowResult:
         """Detect encryption for the device and advance to mode selection."""
+        if any(
+            entry.data.get(CONF_IP_ADDRESS) == ip
+            for entry in self._async_current_entries()
+        ) or self._async_in_progress(
+            include_uninitialized=True, match_context={CONF_IP_ADDRESS: ip}
+        ):
+            return self.async_abort(reason="already_configured")
+        # Reserve the address in the flow context without using a mutable IP as a unique ID.
+        cast(dict[str, Any], self.context)[CONF_IP_ADDRESS] = ip
+
         errors: dict[str, str] = {}
 
         try:
-            async with async_timeout.timeout(40):
+            async with asyncio.timeout(40):
                 encryption_type, key = await detect_encryption(
                     session=async_get_clientsession(self.hass),
                     device_ip=ip,
@@ -1171,7 +1203,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 use_encryption=self._config_data.get(CONF_KEY_USE_ENCRYPTION, False),
                 interface_type="",
             )
-            async with async_timeout.timeout(10):
+            async with asyncio.timeout(10):
                 status = await client.status()
             self._is_washing_machine = isinstance(status, WashingMachineStatus)
             self._is_tumble_dryer = isinstance(status, TumbleDryerStatus)
@@ -1182,7 +1214,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 self._is_dishwasher = False
             if self._is_washing_machine:
                 try:
-                    async with async_timeout.timeout(20):
+                    async with asyncio.timeout(20):
                         stats = await client.statistics_with_retry()
                     self._total_cycles = stats.total_cycles
                 except Exception:  # pylint: disable=broad-except
@@ -1276,7 +1308,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
 
         errors: dict[str, str] = {}
         try:
-            async with async_timeout.timeout(30):
+            async with asyncio.timeout(30):
                 appliance = await fetch_appliance_data(
                     session=async_get_clientsession(self.hass),
                     email=user_input["email"],
@@ -1515,11 +1547,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
         """Ask whether maintenance counters should be enabled."""
         if user_input is None:
             return self.async_show_form(
-                step_id="maintenance", data_schema=MAINTENANCE_ENABLE_SCHEMA
+                step_id="maintenance",
+                data_schema=_maintenance_enable_schema(self._config_data),
             )
         self._config_data[CONF_KEY_MAINTENANCE_ENABLED] = user_input[
             CONF_KEY_MAINTENANCE_ENABLED
         ]
+        _save_local_cbdo_compatibility(self._config_data, user_input)
         interface_type = self._config_data.get(CONF_KEY_INTERFACE_TYPE, "")
         can_checkup = self._config_data.get(
             CONF_KEY_MODE

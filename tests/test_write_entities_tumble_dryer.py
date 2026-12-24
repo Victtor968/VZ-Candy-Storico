@@ -8,10 +8,11 @@ from urllib.parse import parse_qs
 import aiohttp
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import CONF_KEY_USE_ENCRYPTION, DOMAIN
 from custom_components.candy.button import CandyDryerStartButton
@@ -23,6 +24,7 @@ from custom_components.candy.const import (
     CONF_KEY_MODE,
     CONF_KEY_PROGRAM_LANGUAGE,
     CONF_KEY_PROGRAMS,
+    DATA_KEY_WRITE_PENDING,
     MODE_FULL_CONTROL,
     UNIQUE_ID_TUMBLE_ANTI_CREASE_BUTTON,
     UNIQUE_ID_TUMBLE_CHECKUP_BUTTON,
@@ -867,7 +869,7 @@ async def test_dryer_buttons_unavailable_on_coordinator_update_failure(
 async def test_dryer_button_send_command_exception(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test exception in send_command is re-raised and write_pending decremented."""
+    """Report a transport failure to Home Assistant and release the pending write."""
     entry = await _init_dryer_full_control(hass, aioclient_mock, _IDLE_JSON)
     registry = er.async_get(hass)
     start_eid = registry.async_get_entity_id(
@@ -879,12 +881,15 @@ async def test_dryer_button_send_command_exception(
         patch(
             "custom_components.candy.client.CandyClient.send_command",
             side_effect=aiohttp.ClientError("Dryer write error"),
-        ),
-        pytest.raises(aiohttp.ClientError),
+        ) as send,
+        pytest.raises(HomeAssistantError, match="Dryer command not confirmed") as error,
     ):
         await hass.services.async_call(
             "button", "press", {"entity_id": start_eid}, blocking=True
         )
+    send.assert_awaited_once()
+    assert isinstance(error.value.__cause__, aiohttp.ClientError)
+    assert hass.data[DOMAIN][entry.entry_id][DATA_KEY_WRITE_PENDING] == 0
 
 
 async def test_dryer_start_button_missing_and_invalid_states(

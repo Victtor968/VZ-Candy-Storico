@@ -10,24 +10,22 @@ setup: ## Setup development environment
 	@echo "🚀 Setting up development environment..."
 	@./scripts/setup
 
-test: ## Run all tests
+test: ## Run all tests with the configured coverage gate
 	@echo "🧪 Running all tests..."
 	@bash -c "source venv/bin/activate && python3 -m pytest tests/ -v"
 
-test-coverage: ## Run tests with coverage
-	@echo "🧪 Running tests with coverage..."
-	@bash -c "source venv/bin/activate && python3 -m pytest tests/ -v --cov=custom_components.candy --cov-report=term-missing"
+test-coverage: test ## Run all tests with the configured coverage gate
 
 
 lint: lint-ruff lint-ty ## Run all linting checks
 
 lint-ruff: ## Run ruff linting
 	@echo "🔍 Running ruff linting..."
-	@bash -c "source venv/bin/activate && python3 -m ruff check custom_components/candy/"
+	@bash -c "source venv/bin/activate && python3 -m ruff check . && python3 -m ruff format --check ."
 
 lint-ty: ## Run ty type checking
 	@echo "🔍 Running ty type checking..."
-	@bash -c "source venv/bin/activate && ty check"
+	@bash -c "source venv/bin/activate && ./scripts/ty-check"
 
 format: ## Format code
 	@echo "✨ Formatting code..."
@@ -75,6 +73,7 @@ develop: ## Start Home Assistant with this integration loaded (requires HA insta
 	@echo "🔧 Starting Home Assistant in development mode..."
 	@./scripts/develop
 
-check: lint-ruff test ## Run all checks (lint + test)
+check: lint test ## Run local lint, formatting, type checks, and tests
 
-ci: setup check ## Run CI pipeline locally
+ci: ## Run both Docker test environments, coverage gates, and Hassfest
+	@./scripts/ci

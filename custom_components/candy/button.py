@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-import asyncio
+import asyncio  # noqa: F401 - Preserve the existing platform-level asyncio reference.
 from datetime import datetime, timedelta
 from typing import cast
 from urllib.parse import quote, urlencode
 
-import aiohttp
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.persistent_notification import (
     async_create as pn_async_create,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import (
@@ -68,7 +66,6 @@ from .const import (
     DATA_KEY_CLIENT,
     DATA_KEY_COORDINATOR,
     DATA_KEY_STATS_COORDINATOR,
-    DATA_KEY_WRITE_PENDING,
     DEFAULT_DISHWASHER_PROGRAMS,
     DISHWASHER_PROGRAM_PANEL,
     DISHWASHER_PROGRAMS,
@@ -132,7 +129,6 @@ from .const import (
     WASH_OPTIONS,
 )
 from .helpers import (
-    command_settling_delay,
     dishwasher_device_info,
     dry_target_value_for_interface,
     dryer_device_info,
@@ -140,11 +136,12 @@ from .helpers import (
     is_dualtech,
     is_washer_dryer,
     localized_notification_text,
-    remote_control_enabled,
     restore_last_known_statistics,
     supports_remote_pause,
     wash_device_info,
 )
+from .model_profiles import washer_model_profile
+from .remote_button import CandyRemoteButton
 
 
 def _should_send_checkup(config_entry: ConfigEntry, now: datetime) -> int:
@@ -401,6 +398,8 @@ def _build_dualtech_start_params(
     is_washer_dryer: bool,
     is_hoover: bool,
     interface_type: str,
+    *,
+    use_combined_dry_parameter: bool = False,
 ) -> dict[str, str | int]:
     """Build URL parameters for starting a wash cycle on DualTech platforms."""
     params: dict[str, str | int] = {
@@ -462,7 +461,10 @@ def _build_dualtech_start_params(
                     else (2 if program.dry == 255 else 0)
                 )
             )
-        params["Option"] = dry_val
+        dry_parameter = (
+            "Dry" if use_combined_dry_parameter and not program.is_dry else "Option"
+        )
+        params[dry_parameter] = dry_val
 
     params["RecipeId"] = recipe_id
     params["CheckUpState"] = checkup
@@ -489,60 +491,8 @@ def _build_dualtech_stop_params(program: int) -> dict[str, int]:
     }
 
 
-class CandyWashButtonBase(CoordinatorEntity, ButtonEntity):
-    _attr_has_entity_name = True
-
-    def __init__(
-        self,
-        coordinator: DataUpdateCoordinator,
-        config_entry: ConfigEntry,
-        client: CandyClient,
-    ) -> None:
-        super().__init__(coordinator)
-        self.config_entry = config_entry
-        self.config_id = config_entry.entry_id
-        self._client = client
-
-    @property
-    def available(self) -> bool:
-        return (
-            super().available
-            and getattr(self.coordinator, "status_fresh", False)
-            and self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-            == 0
-            and remote_control_enabled(self.coordinator.data)
-        )
-
-    async def _send_command_and_refresh(self, query_string: str) -> None:
-        if not self.available:
-            raise HomeAssistantError(
-                "Washer command is unavailable: refresh appliance status and try again"
-            )
-        data = self.hass.data[DOMAIN][self.config_id]
-        data[DATA_KEY_WRITE_PENDING] = data.get(DATA_KEY_WRITE_PENDING, 0) + 1
-        self.coordinator.async_update_listeners()
-        interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
-        settling_delay = command_settling_delay(interface_type)
-        try:
-            await self._client.send_command(query_string)
-            await asyncio.sleep(settling_delay)
-        except aiohttp.ClientConnectorError as err:
-            await asyncio.sleep(settling_delay)
-            raise HomeAssistantError(
-                "Cannot connect to washer. Refresh its status before trying again."
-            ) from err
-        except (TimeoutError, aiohttp.ClientError) as err:
-            await asyncio.sleep(settling_delay)
-            raise HomeAssistantError(
-                "Washer command not confirmed. Check its status before retrying."
-            ) from err
-        except Exception:
-            await asyncio.sleep(settling_delay)
-            raise
-        finally:
-            data[DATA_KEY_WRITE_PENDING] -= 1
-            if data[DATA_KEY_WRITE_PENDING] == 0:
-                await self.coordinator.async_request_refresh()
+class CandyWashButtonBase(CandyRemoteButton):
+    _appliance_name = "washer"
 
     def _record_checkup_pending(self) -> None:
         new_data = dict(self.config_entry.data)
@@ -728,7 +678,9 @@ class WashStartButton(CandyWashButtonBase):
                     delay,
                     extra_dose,
                 )
-            await self._send_command_and_refresh(urlencode(params, quote_via=quote))
+            await self._send_command_and_refresh(
+                urlencode(params, quote_via=quote), start=True
+            )
             if checkup == 1:
                 self._record_checkup_pending()
             return
@@ -825,6 +777,12 @@ class WashStartButton(CandyWashButtonBase):
             brand = self.config_entry.data.get(CONF_KEY_BRAND, "candy")
             is_hoover = str(brand).lower() == "hoover"
             is_wd = is_washer_dryer(self.config_entry, self._programs)
+            profile = washer_model_profile(self.config_entry.data, allow_local=False)
+            use_combined_dry_parameter = (
+                program_type == PROGRAM_TYPE_WASH_AND_DRY
+                and program.is_wash_and_dry
+                and dry in profile.combined_dry_targets
+            )
             params = _build_dualtech_start_params(
                 program,
                 temp,
@@ -839,6 +797,7 @@ class WashStartButton(CandyWashButtonBase):
                 is_wd,
                 is_hoover,
                 interface_type,
+                use_combined_dry_parameter=use_combined_dry_parameter,
             )
         else:
             params = _build_bianca_start_params(
@@ -856,7 +815,9 @@ class WashStartButton(CandyWashButtonBase):
                 delay,
                 extra_dose,
             )
-        await self._send_command_and_refresh(urlencode(params, quote_via=quote))
+        await self._send_command_and_refresh(
+            urlencode(params, quote_via=quote), start=True
+        )
         if checkup == 1:
             self._record_checkup_pending()
 
@@ -1030,6 +991,7 @@ class WashGoodNightResumeButton(CandyWashButtonBase):
 
 class WashStopButton(CandyWashButtonBase):
     _attr_translation_key = "wash_stop_button"
+    _allow_cached_stop = True
 
     @property
     def unique_id(self) -> str:
@@ -1171,46 +1133,8 @@ class WashLimescaleCleanButton(CandyWashButtonBase):
         )
 
 
-class CandyDryerButtonBase(CoordinatorEntity, ButtonEntity):
-    _attr_has_entity_name = True
-
-    def __init__(
-        self,
-        coordinator: DataUpdateCoordinator,
-        config_entry: ConfigEntry,
-        client: CandyClient,
-    ) -> None:
-        super().__init__(coordinator)
-        self.config_entry = config_entry
-        self.config_id = config_entry.entry_id
-        self._client = client
-
-    @property
-    def available(self) -> bool:
-        return (
-            super().available
-            and self.coordinator.data is not None
-            and self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-            == 0
-            and remote_control_enabled(self.coordinator.data)
-        )
-
-    async def _send_command_and_refresh(self, query_string: str) -> None:
-        data = self.hass.data[DOMAIN][self.config_id]
-        data[DATA_KEY_WRITE_PENDING] = data.get(DATA_KEY_WRITE_PENDING, 0) + 1
-        self.coordinator.async_update_listeners()
-        interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
-        settling_delay = command_settling_delay(interface_type)
-        try:
-            await self._client.send_command(query_string)
-            await asyncio.sleep(settling_delay)
-        except Exception:
-            await asyncio.sleep(settling_delay)
-            raise
-        finally:
-            data[DATA_KEY_WRITE_PENDING] -= 1
-            if data[DATA_KEY_WRITE_PENDING] == 0:
-                await self.coordinator.async_request_refresh()
+class CandyDryerButtonBase(CandyRemoteButton):
+    _appliance_name = "dryer"
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -1367,6 +1291,7 @@ class CandyDryerStartButton(CandyDryerButtonBase):
 class CandyDryerStopButton(CandyDryerButtonBase):
     _attr_translation_key = "dryer_stop_button"
     _attr_icon = "mdi:stop-circle-outline"
+    _allow_cached_stop = True
 
     @property
     def unique_id(self) -> str:
@@ -1507,19 +1432,8 @@ class CandyDryerResetWarningsButton(CandyDryerButtonBase):
         await self._send_command_and_refresh(urlencode(params, quote_via=quote))
 
 
-class CandyDishwasherButtonBase(CoordinatorEntity, ButtonEntity):
-    _attr_has_entity_name = True
-
-    def __init__(
-        self,
-        coordinator: DataUpdateCoordinator,
-        config_entry: ConfigEntry,
-        client: CandyClient,
-    ) -> None:
-        super().__init__(coordinator)
-        self.config_entry = config_entry
-        self.config_id = config_entry.entry_id
-        self._client = client
+class CandyDishwasherButtonBase(CandyRemoteButton):
+    _appliance_name = "dishwasher"
 
     @property
     def status(self) -> DishwasherStatus:
@@ -1527,30 +1441,7 @@ class CandyDishwasherButtonBase(CoordinatorEntity, ButtonEntity):
 
     @property
     def available(self) -> bool:
-        return (
-            super().available
-            and self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-            == 0
-            and remote_control_enabled(self.coordinator.data)
-            and self.status.machine_state != MachineState.OFF
-        )
-
-    async def _send_command_and_refresh(self, query_string: str) -> None:
-        data = self.hass.data[DOMAIN][self.config_id]
-        data[DATA_KEY_WRITE_PENDING] = data.get(DATA_KEY_WRITE_PENDING, 0) + 1
-        self.coordinator.async_update_listeners()
-        interface_type = self.config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
-        settling_delay = command_settling_delay(interface_type)
-        try:
-            await self._client.send_command(query_string)
-            await asyncio.sleep(settling_delay)
-        except Exception:
-            await asyncio.sleep(settling_delay)
-            raise
-        finally:
-            data[DATA_KEY_WRITE_PENDING] -= 1
-            if data[DATA_KEY_WRITE_PENDING] == 0:
-                await self.coordinator.async_request_refresh()
+        return super().available and self.status.machine_state != MachineState.OFF
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -1579,7 +1470,14 @@ class CandyDishwasherStartButton(CandyDishwasherButtonBase):
     def available(self) -> bool:
         if not super().available:
             return False
-        return not self.status.running and not self.status.door_open
+        return (
+            self.status.start_state_confirmed
+            and self.status.error_code in (None, "0", "E0")
+            and self.status.machine_state
+            in (MachineState.IDLE, MachineState.FINISHED1, MachineState.FINISHED2)
+            and not self.status.running
+            and not self.status.door_open
+        )
 
     async def async_press(self) -> None:
         registry = er.async_get(self.hass)
@@ -1716,6 +1614,7 @@ class CandyDishwasherStartButton(CandyDishwasherButtonBase):
 class CandyDishwasherStopButton(CandyDishwasherButtonBase):
     _attr_translation_key = "dishwasher_stop_button"
     _attr_icon = "mdi:stop-circle-outline"
+    _allow_cached_stop = True
 
     @property
     def unique_id(self) -> str:

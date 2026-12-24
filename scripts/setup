@@ -1,30 +1,20 @@
 #!/usr/bin/env bash
 
-set -e
+set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if [ -d "venv" ]; then
-  source venv/bin/activate
-else
-  if [ -x "$(command -v uv)" ]; then
-    uv venv venv
-  else
-    python3 -m venv venv
-  fi
-  source venv/bin/activate
-  python -m ensurepip --upgrade
+if [ ! -d venv ]; then
+  "${VZ_CANDY_PYTHON:-python3}" -m venv venv
 fi
+source venv/bin/activate
 
-if ! [ -x "$(command -v uv)" ]; then
-  python -m pip install uv
-fi
+python - <<'PY'
+import sys
 
-# Install runtime + test + dev dependencies
-python -m pip install --requirement requirements.test.txt
-python -m pip install --requirement requirements-dev.txt
+if sys.version_info[:2] not in {(3, 13), (3, 14)}:
+    raise SystemExit("Use Python 3.13 or 3.14 for the development environment.")
+PY
 
-# Install pre-commit hooks
-if [ -f ".pre-commit-config.yaml" ]; then
-    pre-commit install
-fi
+python -m pip install -r requirements.test.txt -r requirements-dev.txt
+pre-commit install

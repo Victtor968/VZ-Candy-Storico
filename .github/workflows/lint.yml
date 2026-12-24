@@ -14,75 +14,9 @@ on:
 permissions:
   contents: read
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
 jobs:
   lint:
-    name: "Lint, Format and Test"
-    runs-on: "ubuntu-latest"
-    timeout-minutes: 20
-    steps:
-      - name: "Checkout the repository"
-        uses: "actions/checkout@v5.0.0"
-        with:
-          persist-credentials: false
+    uses: ./.github/workflows/test-matrix.yml
 
-      - name: "Set up Python"
-        uses: actions/setup-python@v6.0.0
-        with:
-          python-version: "3.13"
-
-      - name: "Install dependencies"
-        id: install
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install -r requirements-dev.txt
-          python -m pip install -r requirements.test.txt
-
-      - name: "Run Ruff Check"
-        if: ${{ always() && steps.install.outcome == 'success' }}
-        run: python -m ruff check .
-
-      - name: "Run Ruff Format Check"
-        if: ${{ always() && steps.install.outcome == 'success' }}
-        run: python -m ruff format --check .
-
-      - name: "Run ty"
-        if: ${{ always() && steps.install.outcome == 'success' }}
-        run: ty check --python "$(python -c 'import sys; print(sys.prefix)')"
-
-      - name: "Run pytest"
-        if: ${{ always() && steps.install.outcome == 'success' }}
-        run: |
-          python -m pytest \
-            --asyncio-mode=auto \
-            --cov-report term-missing \
-            --cov=custom_components.candy
-
-  hassfest:
-    name: "Hassfest validation"
-    runs-on: "ubuntu-latest"
-    timeout-minutes: 10
-    steps:
-      - name: "Checkout the repository"
-        uses: "actions/checkout@v5.0.0"
-        with:
-          persist-credentials: false
-      - name: "Hassfest validation"
-        uses: home-assistant/actions/hassfest@master
-
-  marketplace:
-    name: "Marketplace package validation (HACS action)"
-    runs-on: "ubuntu-latest"
-    timeout-minutes: 10
-    steps:
-      - name: "Checkout the repository"
-        uses: "actions/checkout@v5.0.0"
-        with:
-          persist-credentials: false
-      - name: "Validate Marketplace package"
-        uses: "hacs/action@main"
-        with:
-          category: "integration"
+  packages:
+    uses: ./.github/workflows/package-validation.yml

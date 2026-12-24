@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_PLATFORM, CONF_TYPE
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.candy.client.model import (
     DishwasherStatus,

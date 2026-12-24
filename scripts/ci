@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+artifact_dir=$(mktemp -d)
+trap 'rm -rf -- "$artifact_dir"' EXIT
+python3 scripts/package_release.py --output-dir "$artifact_dir"
+
+docker compose build test-2025-10-4 test
+for target in test-2025-10-4:2025.10.4:3.13.11 test:2026.12.3:3.14.10; do
+  IFS=: read -r service ha_version python_version <<< "$target"
+  docker compose run --rm --no-deps -T "$service" python - "$ha_version" "$python_version" <<'PY'
+from importlib.metadata import version
+import platform
+import sys
+
+actual = (version("homeassistant"), platform.python_version())
+expected = tuple(sys.argv[1:])
+if actual != expected:
+    raise SystemExit(f"Expected Home Assistant / Python {expected}, found {actual}")
+print(f"Home Assistant {actual[0]}, Python {actual[1]}")
+PY
+  docker compose run --rm --no-deps -T "$service" sh -ec '
+    python -m ruff check .
+    python -m ruff format --check .
+    ty check --python /usr/local --python-version "$1"
+  ' sh "${python_version%.*}"
+  docker compose run --rm --no-deps -T "$service"
+done
+docker compose run --rm --no-deps -T hassfest

@@ -499,6 +499,35 @@ def test_washing_machine_remaining_time_units(
     assert status.remaining_minutes == expected
 
 
+@pytest.mark.parametrize(
+    ("mode", "delay", "delay_in_hours", "expected"),
+    [
+        ("1", "255", True, 0),
+        ("5", "2", True, 120),
+        ("1", "255", False, 255),
+    ],
+)
+def test_washing_machine_delay_units(
+    mode: str, delay: str, delay_in_hours: bool, expected: int
+) -> None:
+    payload = {
+        "MachMd": mode,
+        "PrPh": "0",
+        "Pr": "1",
+        "Temp": "40",
+        "SpinSp": "8",
+        "RemTime": "49",
+        "WiFiStatus": "1",
+        "Err": "255",
+        "DelVal": delay,
+    }
+
+    status = WashingMachineStatus.from_json(payload, delay_in_hours=delay_in_hours)
+
+    assert status.delay_value == expected
+    assert status.error == 255
+
+
 def test_washing_machine_status_without_dry_target():
     payload = {
         "MachMd": "1",

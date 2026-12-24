@@ -10,7 +10,8 @@ main_root="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 
 for candidate in venv .venv "$main_root/venv" "$main_root/.venv"; do
   if [ -d "$candidate" ]; then
-    exec ty check --python "$candidate" "$@"
+    python_version=$("$candidate/bin/python" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+    exec ty check --python "$candidate" --python-version "$python_version" "$@"
   fi
 done
 

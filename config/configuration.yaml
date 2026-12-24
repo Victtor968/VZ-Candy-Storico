@@ -9,6 +9,7 @@ homeassistant:
 
 # HTTP server - explicit port to avoid conflicts
 http:
+  server_host: 127.0.0.1
   server_port: 8123
 
 # Logger - keep it focused on candy

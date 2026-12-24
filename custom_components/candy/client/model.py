@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..model_profiles import HOURLY_DELAY_IDLE_SENTINEL
+
 _PROGRAM_NAMES: dict[str, dict[str, str]] = json.loads(
     (Path(__file__).parent / "program_names.json").read_text(encoding="utf-8")
 )
@@ -136,7 +138,7 @@ class WashingMachineStatus:
     fill_percent: int | None  # 0...100
     # Extended fields
     error: int | None  # Err — 0 means no error
-    delay_value: int | None  # DelVal — delay start value in minutes
+    delay_value: int | None  # DelVal converted to minutes
     ntc_water: int | None  # NtcW — water NTC sensor (raw ADC)
     ntc_drum: int | None  # NtcD — drum NTC sensor (raw ADC)
     motor_speed_freq: int | None  # APSfreq — motor frequency
@@ -162,9 +164,24 @@ class WashingMachineStatus:
     extra_dose_active: bool | None
 
     @classmethod
-    def from_json(cls, json, *, remaining_time_in_minutes: bool = False):
+    def from_json(
+        cls,
+        json,
+        *,
+        remaining_time_in_minutes: bool = False,
+        delay_in_hours: bool = False,
+        idle_delay_sentinel: int | None = HOURLY_DELAY_IDLE_SENTINEL,
+    ):
+        machine_state = MachineState.from_code(int(json["MachMd"]))
+        delay = int(json["DelVal"]) if "DelVal" in json else None
+        if delay is not None and delay_in_hours:
+            if delay == idle_delay_sentinel and machine_state == MachineState.IDLE:
+                delay = 0
+            else:
+                delay *= 60
+
         return cls(
-            machine_state=MachineState.from_code(int(json["MachMd"])),
+            machine_state=machine_state,
             program_state=WashProgramState.from_code(int(json["PrPh"])),
             program=int(json["Pr"]) if "Pr" in json else int(json["PrNm"]),
             program_code=int(json["PrCode"]) if "PrCode" in json else None,
@@ -178,7 +195,7 @@ class WashingMachineStatus:
             remote_control=json["WiFiStatus"] == "1",
             fill_percent=int(json["FillR"]) if "FillR" in json else None,
             error=int(json["Err"]) if "Err" in json else None,
-            delay_value=int(json["DelVal"]) if "DelVal" in json else None,
+            delay_value=delay,
             ntc_water=int(json["NtcW"]) if "NtcW" in json else None,
             ntc_drum=int(json["NtcD"]) if "NtcD" in json else None,
             motor_speed_freq=int(json["APSfreq"]) if "APSfreq" in json else None,
@@ -380,6 +397,7 @@ class DishwasherStatus:
     checkup_result: CheckUpResult | None
     r15: int
     selector_position: int | None
+    start_state_confirmed: bool = False
 
     @property
     def buzzer(self) -> bool | None:
@@ -535,6 +553,11 @@ class DishwasherStatus:
             checkup_result=checkup_result,
             r15=r15_val,
             selector_position=selector_position,
+            start_state_confirmed=(
+                str(json.get("StatoDWash")) in ("0", "1", "2", "5")
+                and str(json.get("r2", "0")) in ("0", "1", "2", "3", "4", "5")
+                and json.get("OpenDoor") in ("0", "1")
+            ),
         )
 
     @staticmethod

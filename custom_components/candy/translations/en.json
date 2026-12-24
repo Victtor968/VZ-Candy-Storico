@@ -55,7 +55,8 @@
         "title": "Maintenance counters",
         "description": "The integration can track when your washing machine is due for limescale cleaning and filter cleaning — based on total wash cycles, just like the Simply-Fi app.",
         "data": {
-          "maintenance_enabled": "Enable maintenance counters"
+          "maintenance_enabled": "Enable maintenance counters",
+          "cbdo485twme_compatibility": "My washer-dryer is a Candy CBDO485TWME/1-S"
         }
       },
       "maintenance_types": {
@@ -156,7 +157,8 @@
         "title": "Maintenance counters",
         "description": "The integration can track when your washing machine is due for limescale cleaning and filter cleaning — based on total wash cycles, just like the Simply-Fi app.",
         "data": {
-          "maintenance_enabled": "Enable maintenance counters"
+          "maintenance_enabled": "Enable maintenance counters",
+          "cbdo485twme_compatibility": "My washer-dryer is a Candy CBDO485TWME/1-S"
         }
       },
       "maintenance_types": {

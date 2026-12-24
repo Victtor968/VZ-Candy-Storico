@@ -392,7 +392,7 @@ class WashDetergentAutoDoseSwitch(CoordinatorEntity, SwitchEntity):
 
     @property
     def available(self) -> bool:
-        return super().available and remote_control_enabled(self.coordinator.data)
+        return self.coordinator.autodose_available
 
     @property
     def is_on(self) -> bool:
@@ -432,7 +432,7 @@ class WashSoftenerAutoDoseSwitch(CoordinatorEntity, SwitchEntity):
 
     @property
     def available(self) -> bool:
-        return super().available and remote_control_enabled(self.coordinator.data)
+        return self.coordinator.autodose_available
 
     @property
     def is_on(self) -> bool:

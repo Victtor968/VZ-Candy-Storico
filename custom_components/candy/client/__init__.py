@@ -1,16 +1,20 @@
 import asyncio
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 from json import JSONDecodeError
 import logging
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import aiohttp
 from aiohttp import ClientSession
 from aiolimiter import AsyncLimiter
-import async_timeout
 import backoff
 
+from ..model_profiles import HOURLY_DELAY_IDLE_SENTINEL
 from .decryption import Encryption, decrypt, find_key
 from .dishwasher_commands import (
     DishwasherCommandBuilder as DishwasherCommandBuilder,
@@ -44,20 +48,17 @@ from .model import (
     WineCoolerStatus,
     load_downloadable_programs as load_downloadable_programs,
 )
+from .responses import (
+    CandyCommandHTTPError as CandyCommandHTTPError,
+    CandyCommandRejected as CandyCommandRejected,
+    CandyStatisticsNotReady as CandyStatisticsNotReady,
+    CandyStatisticsPrepareRejected as CandyStatisticsPrepareRejected,
+    CandyStatusNotReady as CandyStatusNotReady,
+    validate_write_response,
+)
+from .washer_start_diagnostics import WasherStartDiagnostics
 
 _LOGGER = logging.getLogger(__name__)
-
-
-class CandyStatusNotReady(aiohttp.ClientError):
-    """The appliance replied but did not yet provide telemetry."""
-
-
-class CandyStatisticsNotReady(aiohttp.ClientError):
-    """The statistics endpoint replied without providing counters."""
-
-
-class CandyStatisticsPrepareRejected(CandyStatisticsNotReady):
-    """The statistics preparation request was explicitly rejected."""
 
 
 _raw_parent_map = json.loads(
@@ -165,7 +166,9 @@ class CandyClient:
         interface_type: str,
         *,
         remaining_time_in_minutes: bool = False,
+        delay_in_hours: bool = False,
         strict_legacy_statistics_prepare: bool = False,
+        idle_delay_sentinel: int | None = HOURLY_DELAY_IDLE_SENTINEL,
     ):
         self.session = (
             session  # Session is the default HA session, shouldn't be cleaned up
@@ -175,9 +178,15 @@ class CandyClient:
         self.use_encryption = use_encryption
         self.interface_type = interface_type
         self.remaining_time_in_minutes = remaining_time_in_minutes
+        self.delay_in_hours = delay_in_hours
+        self.idle_delay_sentinel = idle_delay_sentinel
         self.strict_legacy_statistics_prepare = strict_legacy_statistics_prepare
         self.is_dishwasher: bool = False
         self._lock = asyncio.Lock()
+        self._command_guard: ContextVar[Callable[[], None] | None] = ContextVar(
+            "candy_command_guard", default=None
+        )
+        self._washer_start_diagnostics = WasherStartDiagnostics()
 
     @backoff.on_exception(
         backoff.expo, aiohttp.ClientError, max_tries=3, logger=__name__
@@ -205,10 +214,8 @@ class CandyClient:
             ) as resp,
         ):
             if resp.status != 200:
-                text = await resp.text()
-                raise ValueError(
-                    f"HTTP GET {url} failed with status {resp.status}: {text[:200]}"
-                )
+                await resp.read()
+                raise ValueError(f"Appliance read failed (HTTP {resp.status})")
             return self._decode_response_payload(await resp.text())
 
     def _decode_response_payload(self, text: str) -> dict[str, Any]:
@@ -235,7 +242,14 @@ class CandyClient:
     async def fetch_raw_status(self) -> dict[str, Any]:
         """Fetch raw JSON telemetry payload from /http-read.json."""
         url = _status_url(self.device_ip, self.use_encryption)
-        return await self._fetch_and_decode_endpoint(url)
+        payload = await self._fetch_and_decode_endpoint(url)
+        self._washer_start_diagnostics.observe(payload, monotonic)
+        return payload
+
+    @property
+    def _pending_washer_start(self) -> tuple[str, float] | None:
+        """Expose the pending diagnostic attempt for existing local callers."""
+        return self._washer_start_diagnostics.pending
 
     async def _fetch_legacy_raw_statistics(self) -> dict[str, Any]:
         """Fetch statistics via legacy prepareStatistics -> getStatistics handshake atomically."""
@@ -275,7 +289,8 @@ class CandyClient:
                 raise
             except Exception as err:
                 _LOGGER.debug(
-                    "prepareStatistics handshake failed or not supported: %s", err
+                    "prepareStatistics handshake failed or not supported: %s",
+                    type(err).__name__,
                 )
 
             if STATISTICS_PREPARATION_DELAY > 0:
@@ -305,7 +320,7 @@ class CandyClient:
             if not self.interface_type:
                 _LOGGER.debug(
                     "Legacy statistics endpoint failed (%s); probing GetStat=1 protocol",
-                    err,
+                    type(err).__name__,
                 )
                 stats = await self._fetch_new_raw_statistics()
                 self.interface_type = "SMARTPRO_AUTODETECTED"
@@ -318,12 +333,12 @@ class CandyClient:
 
         # 1. Telemetry status (/http-read.json)
         try:
-            async with async_timeout.timeout(7):
+            async with asyncio.timeout(7):
                 telemetry = await self.fetch_raw_status()
                 endpoints["http-read.json"] = telemetry
         except Exception as err:
             endpoints["http-read.json"] = {
-                "error": f"Error fetching /http-read.json: {err!r}"
+                "error": f"Error fetching /http-read.json: {type(err).__name__}"
             }
             endpoints["http-getStatistics.json"] = {
                 "status": "Skipped: device is unreachable"
@@ -342,12 +357,12 @@ class CandyClient:
         ) or (is_dw and not is_unsupported_dw)
         if has_stats_support:
             try:
-                async with async_timeout.timeout(30):
+                async with asyncio.timeout(30):
                     stats_data = await self.fetch_raw_statistics()
                     endpoints["http-getStatistics.json"] = stats_data
             except Exception as err:
                 endpoints["http-getStatistics.json"] = {
-                    "error": f"Error fetching statistics: {err!r}"
+                    "error": f"Error fetching statistics: {type(err).__name__}"
                 }
         else:
             if is_legacy_dw:
@@ -374,7 +389,7 @@ class CandyClient:
         | WineCoolerStatus
     ):
         resp_json = await self.fetch_raw_status()
-        _LOGGER.debug(resp_json)
+        _LOGGER.debug("Received appliance status response")
 
         if "statusTD" in resp_json:
             status = TumbleDryerStatus.from_json(resp_json["statusTD"])
@@ -382,6 +397,8 @@ class CandyClient:
             status = WashingMachineStatus.from_json(
                 resp_json["statusLavatrice"],
                 remaining_time_in_minutes=self.remaining_time_in_minutes,
+                delay_in_hours=self.delay_in_hours,
+                idle_delay_sentinel=self.idle_delay_sentinel,
             )
         elif "statusForno" in resp_json:
             status = OvenStatus.from_json(resp_json["statusForno"])
@@ -395,11 +412,24 @@ class CandyClient:
             # confusing an explicit firmware response with a network outage.
             raise CandyStatusNotReady("Appliance status not ready (NO GET)")
         else:
-            raise Exception(
-                "Unable to detect machine type from API response", resp_json
-            )
+            raise Exception("Unable to detect machine type from API response")
 
         return status
+
+    async def send_washer_start(self, query_string: str) -> None:
+        """Send a start command with optional, scoped diagnostic logging."""
+        await self._washer_start_diagnostics.send(
+            query_string, self.send_command, monotonic
+        )
+
+    @contextmanager
+    def command_guard(self, validate: Callable[[], None]) -> Generator[None]:
+        """Revalidate this task's command immediately before its HTTP request."""
+        token = self._command_guard.set(validate)
+        try:
+            yield
+        finally:
+            self._command_guard.reset(token)
 
     async def send_command(self, query_string: str) -> None:
         """Send a write command to the device.
@@ -413,22 +443,20 @@ class CandyClient:
         else:
             url = _write_url(self.device_ip, use_encryption=False, data=query_string)
 
-        async with (
-            self._lock,
-            _LIMITER,
-            async_timeout.timeout(5),
-            self.session.get(
+        async with self._lock, _LIMITER, asyncio.timeout(5):
+            validate = self._command_guard.get()
+            if validate is not None:
+                validate()
+            async with self.session.get(
                 url,
                 headers={"Connection": "close"},
                 timeout=DEFAULT_CLIENT_TIMEOUT,
-            ) as resp,
-        ):
-            resp_bytes = await resp.read()
-            if resp.status != 200:
-                text = resp_bytes.decode("utf-8", errors="replace")
-                raise ValueError(
-                    f"Write command failed (HTTP {resp.status}): {text[:200]}"
-                )
+            ) as resp:
+                text = (await resp.read()).decode("utf-8", errors="replace")
+                if resp.status != 200:
+                    raise CandyCommandHTTPError(resp.status)
+
+            validate_write_response(text, self._decode_response_payload)
 
     async def set_autodose(self, detergent_on: bool, softener_on: bool) -> None:
         """Send command to configure auto-dose for detergent and softener."""
@@ -481,7 +509,7 @@ class CandyClient:
         self,
     ) -> WashingMachineStatistics | DishwasherStatistics:
         resp_json = await self.fetch_raw_statistics()
-        _LOGGER.debug(resp_json)
+        _LOGGER.debug("Received appliance statistics response")
 
         if "statusCounters" not in resp_json:
             if resp_json in ({"response": "ERROR"}, {"response": "NO GET"}):
@@ -491,8 +519,7 @@ class CandyClient:
                     "Unable to parse statistics response: missing statusCounters key"
                 )
             raise Exception(
-                "Unable to parse statistics response: missing statusCounters key",
-                resp_json,
+                "Unable to parse statistics response: missing statusCounters key"
             )
 
         counters = resp_json["statusCounters"]
@@ -520,22 +547,7 @@ class CandyClient:
         params["w7"] = "1" if turn_on else "0"
 
         encoded_query = "&".join(f"{k}={v}" for k, v in params.items())
-
-        if self.use_encryption and self.encryption_key != "":
-            encrypted_data = _xor_encrypt(encoded_query, self.encryption_key)
-            url = f"http://{self.device_ip}/http-write.json?encrypted=1&data={encrypted_data}"
-        else:
-            url = f"http://{self.device_ip}/http-write.json?encrypted=0&{encoded_query}"
-
-        async with (
-            _LIMITER,
-            self.session.get(
-                url,
-                headers={"Connection": "close"},
-                timeout=DEFAULT_CLIENT_TIMEOUT,
-            ) as resp,
-        ):
-            resp.raise_for_status()
+        await self.send_command(encoded_query)
 
 
 def _xor_encrypt(plaintext: str, key: str) -> str:

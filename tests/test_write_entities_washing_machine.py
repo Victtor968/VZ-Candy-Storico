@@ -6,15 +6,16 @@ import asyncio
 import copy
 import datetime as dt
 import json
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import CONF_KEY_USE_ENCRYPTION, DOMAIN
 from custom_components.candy.button import (
@@ -36,6 +37,7 @@ from custom_components.candy.const import (
     CONF_KEY_CHECKUP_ENABLED,
     CONF_KEY_CHECKUP_PENDING,
     CONF_KEY_CHECKUP_SCHEDULE,
+    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_DOWNLOADABLE_PROGRAMS,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_IS_WASHER_DRYER,
@@ -43,7 +45,13 @@ from custom_components.candy.const import (
     CONF_KEY_MODE,
     CONF_KEY_PROGRAM_LANGUAGE,
     CONF_KEY_PROGRAMS,
+    DATA_KEY_CLIENT,
     DATA_KEY_COORDINATOR,
+    DATA_KEY_WRITE_PENDING,
+    DRY_TARGET_30_MIN,
+    DRY_TARGET_60_MIN,
+    DRY_TARGET_90_MIN,
+    DRY_TARGET_120_MIN,
     DRY_TARGET_CUPBOARD_DRY,
     DRY_TARGET_EXTRA_DRY,
     DRY_TARGET_IRON_DRY,
@@ -54,6 +62,7 @@ from custom_components.candy.const import (
     PROGRAM_TYPE_DRYING,
     PROGRAM_TYPE_WASH_AND_DRY,
     PROGRAM_TYPE_WASHING,
+    UNIQUE_ID_WASH_DELAY,
     UNIQUE_ID_WASH_DELAY_NUMBER,
     UNIQUE_ID_WASH_DETERGENT_AUTODOSE,
     UNIQUE_ID_WASH_DRY_SELECT,
@@ -1268,6 +1277,146 @@ async def test_scheduled_start_shows_offset_timestamp(
     assert state.state not in ("unavailable", "unknown")
     # 60 min delay → scheduled start at 13:00
     assert "2025-01-01T13:00:00" in state.state
+
+
+async def test_cbdo_programmed_delay_anchors_start_and_uses_reported_duration(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
+) -> None:
+    """Keep the original start across polls and reset it after cancellation."""
+    freezer.move_to("2026-12-23T10:46:00+00:00")
+    programmed = json.loads(_IDLE_JSON)
+    programmed["statusLavatrice"].update(
+        MachMd="5", DelVal="2", RemTime="129", DryT="3"
+    )
+    entry = await _init_full_control_custom(
+        hass,
+        aioclient_mock,
+        json.dumps(programmed),
+        {
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+        },
+    )
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data[DATA_KEY_COORDINATOR]
+    client = entry_data[DATA_KEY_CLIENT]
+
+    def assert_schedule(start: str, duration: str, finish: str) -> None:
+        for unique_id, expected in (
+            (UNIQUE_ID_WASH_SCHEDULED_START, start),
+            (UNIQUE_ID_WASH_ESTIMATED_DURATION, duration),
+            (UNIQUE_ID_WASH_SCHEDULED_FINISH, finish),
+        ):
+            state = _state(hass, entry, "sensor", unique_id)
+            assert state is not None
+            assert state.state == expected
+
+    delay = _state(hass, entry, "sensor", UNIQUE_ID_WASH_DELAY)
+    assert delay is not None
+    assert delay.state == "120"
+    assert_schedule("2026-12-23T12:46:00+00:00", "129", "2026-12-23T14:55:00+00:00")
+
+    with patch.object(client, "fetch_raw_status", return_value=programmed):
+        freezer.move_to("2026-12-23T10:47:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert_schedule("2026-12-23T12:46:00+00:00", "129", "2026-12-23T14:55:00+00:00")
+
+    with patch.object(client, "status", side_effect=TimeoutError):
+        freezer.move_to("2026-12-23T11:05:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert not coordinator.status_confirmed
+    assert_schedule("2026-12-23T12:46:00+00:00", "129", "2026-12-23T14:55:00+00:00")
+
+    countdown = copy.deepcopy(programmed)
+    countdown["statusLavatrice"].update(DelVal="1", RemTime="131")
+    with patch.object(client, "fetch_raw_status", return_value=countdown):
+        freezer.move_to("2026-12-23T11:50:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert_schedule("2026-12-23T12:46:00+00:00", "131", "2026-12-23T14:57:00+00:00")
+
+    cancelled = json.loads(_IDLE_JSON)
+    cancelled["statusLavatrice"]["DelVal"] = "255"
+    with patch.object(client, "fetch_raw_status", return_value=cancelled):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    delay = _state(hass, entry, "sensor", UNIQUE_ID_WASH_DELAY)
+    assert delay is not None
+    assert delay.state == "0"
+    start = _state(hass, entry, "sensor", UNIQUE_ID_WASH_SCHEDULED_START)
+    assert start is not None
+    assert start.state == "unavailable"
+
+    with patch.object(client, "fetch_raw_status", return_value=programmed):
+        freezer.move_to("2026-12-23T11:52:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert_schedule("2026-12-23T13:52:00+00:00", "129", "2026-12-23T16:01:00+00:00")
+
+
+async def test_cbdo_programmed_delay_waits_for_reported_delay_and_duration(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
+) -> None:
+    """Use only the firmware timetable after confirmation, even with a local selection."""
+    freezer.move_to("2026-12-23T10:46:00+00:00")
+    entry = await _init_full_control_custom(
+        hass,
+        aioclient_mock,
+        _IDLE_JSON,
+        {
+            CONF_KEY_DEVICE_MODEL: "CBDO485TWME/1-S",
+            CONF_KEY_INTERFACE_TYPE: "3D_DUAL",
+        },
+    )
+    delay_entity_id = er.async_get(hass).async_get_entity_id(
+        "number", DOMAIN, UNIQUE_ID_WASH_DELAY_NUMBER.format(entry.entry_id)
+    )
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": delay_entity_id, "value": 60},
+        blocking=True,
+    )
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data[DATA_KEY_COORDINATOR]
+    client = entry_data[DATA_KEY_CLIENT]
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    preview = _state(hass, entry, "sensor", UNIQUE_ID_WASH_SCHEDULED_START)
+    assert preview is not None
+    assert preview.state == "2026-12-23T11:46:00+00:00"
+
+    programmed = json.loads(_IDLE_JSON)
+    programmed["statusLavatrice"].update(MachMd="5", DelVal="0", RemTime="0")
+    with patch.object(client, "fetch_raw_status", return_value=programmed):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    for unique_id, expected in (
+        (UNIQUE_ID_WASH_SCHEDULED_START, "unavailable"),
+        (UNIQUE_ID_WASH_ESTIMATED_DURATION, "unknown"),
+        (UNIQUE_ID_WASH_SCHEDULED_FINISH, "unavailable"),
+    ):
+        state = _state(hass, entry, "sensor", unique_id)
+        assert state is not None
+        assert state.state == expected
+
+    programmed["statusLavatrice"].update(DelVal="2", RemTime="129")
+    with patch.object(client, "fetch_raw_status", return_value=programmed):
+        freezer.move_to("2026-12-23T10:47:00+00:00")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    for unique_id, expected in (
+        (UNIQUE_ID_WASH_SCHEDULED_START, "2026-12-23T12:47:00+00:00"),
+        (UNIQUE_ID_WASH_ESTIMATED_DURATION, "129"),
+        (UNIQUE_ID_WASH_SCHEDULED_FINISH, "2026-12-23T14:56:00+00:00"),
+    ):
+        state = _state(hass, entry, "sensor", unique_id)
+        assert state is not None
+        assert state.state == expected
 
 
 async def test_scheduled_finish_running(
@@ -4251,6 +4400,351 @@ async def test_start_button_sends_command_wd_wash_and_dry(
     mock_send_cupboard.assert_called_once()
     qs_cupboard: str = mock_send_cupboard.call_args[0][0]
     assert "Dry=3" in qs_cupboard
+
+
+async def test_start_button_reports_firmware_rejection(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Surface a rejected start, refresh telemetry and clear the pending flag."""
+    entry = await _init_full_control_dualtech(
+        hass, aioclient_mock, "3D_DUAL", "candy", True, _PROGRAMS, _IDLE_JSON
+    )
+    aioclient_mock.get(
+        f"http://{TEST_IP}/http-write.json", status=200, json={"response": "NO GET"}
+    )
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data[DATA_KEY_COORDINATOR]
+    start_id = er.async_get(hass).async_get_entity_id(
+        "button", DOMAIN, UNIQUE_ID_WASH_START_BUTTON.format(entry.entry_id)
+    )
+    assert start_id is not None
+
+    with (
+        patch.object(
+            coordinator,
+            "async_request_refresh",
+            wraps=coordinator.async_request_refresh,
+        ) as refresh,
+        pytest.raises(HomeAssistantError, match="rejected the write command: NO GET"),
+    ):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": start_id}, blocking=True
+        )
+
+    refresh.assert_awaited_once()
+    assert entry_data[DATA_KEY_WRITE_PENDING] == 0
+    writes = [
+        call for call in aioclient_mock.mock_calls if call[1].path == "/http-write.json"
+    ]
+    assert len(writes) == 1
+
+
+async def test_start_button_records_washer_start_diagnostics(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Observe the normal post-start refresh without an extra diagnostic read."""
+    entry = await _init_full_control_dualtech(
+        hass, aioclient_mock, "3D_DUAL", "candy", True, _WD_PROGRAMS, _IDLE_JSON
+    )
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text="")
+    registry = er.async_get(hass)
+    type_id = registry.async_get_entity_id(
+        "select", DOMAIN, UNIQUE_ID_WASH_PROGRAM_TYPE_SELECT.format(entry.entry_id)
+    )
+    dry_id = registry.async_get_entity_id(
+        "select", DOMAIN, UNIQUE_ID_WASH_DRY_SELECT.format(entry.entry_id)
+    )
+    start_id = registry.async_get_entity_id(
+        "button", DOMAIN, UNIQUE_ID_WASH_START_BUTTON.format(entry.entry_id)
+    )
+    for entity_id, option in (
+        (type_id, PROGRAM_TYPE_WASH_AND_DRY),
+        (dry_id, DRY_TARGET_CUPBOARD_DRY),
+    ):
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": entity_id, "option": option},
+            blocking=True,
+        )
+
+    logger = "custom_components.candy.washer_start"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    running = json.loads(_RUNNING_JSON)
+    running["statusLavatrice"]["DryT"] = "0"
+    client = hass.data[DOMAIN][entry.entry_id][DATA_KEY_CLIENT]
+    with patch.object(
+        client, "_fetch_and_decode_endpoint", return_value=running
+    ) as fetch:
+        await hass.services.async_call(
+            "button", "press", {"entity_id": start_id}, blocking=True
+        )
+    fetch.assert_awaited_once()
+    write, telemetry = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    assert "Option=2 Dry=- outcome=http_200_without_rejection" in write
+    assert telemetry == f"Washer start {write.split()[2]} first_DryT=0"
+    assert hass.data[DOMAIN][entry.entry_id][DATA_KEY_WRITE_PENDING] == 0
+
+
+@pytest.mark.parametrize(
+    ("model", "interface", "program_type", "target", "delay", "dry_param"),
+    [
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_EXTRA_DRY,
+            120,
+            ("Dry", "1"),
+            id="delayed-extra",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_EXTRA_DRY,
+            0,
+            ("Dry", "1"),
+            id="immediate-extra",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_CUPBOARD_DRY,
+            120,
+            ("Dry", "2"),
+            id="delayed-cupboard",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_IRON_DRY,
+            120,
+            ("Dry", "3"),
+            id="delayed-iron",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_CUPBOARD_DRY,
+            0,
+            ("Dry", "2"),
+            id="immediate-cupboard",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_IRON_DRY,
+            0,
+            ("Dry", "3"),
+            id="immediate-iron",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASHING,
+            DRY_TARGET_NO_DRY,
+            120,
+            ("Option", "0"),
+            id="wash-only",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_DRYING,
+            DRY_TARGET_CUPBOARD_DRY,
+            0,
+            ("Option", "2"),
+            id="standalone-drying",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_60_MIN,
+            120,
+            ("Dry", "7"),
+            id="delayed-timed-60",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_60_MIN,
+            0,
+            ("Dry", "7"),
+            id="immediate-timed-60",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_90_MIN,
+            120,
+            ("Dry", "6"),
+            id="delayed-timed-90",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_90_MIN,
+            0,
+            ("Dry", "6"),
+            id="immediate-timed-90",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_120_MIN,
+            120,
+            ("Dry", "5"),
+            id="delayed-timed-120",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_120_MIN,
+            0,
+            ("Dry", "5"),
+            id="immediate-timed-120",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_30_MIN,
+            120,
+            ("Dry", "8"),
+            id="delayed-timed-30",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_30_MIN,
+            0,
+            ("Dry", "8"),
+            id="immediate-timed-30",
+        ),
+        pytest.param(
+            "OTHER",
+            "3D_DUAL",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_IRON_DRY,
+            120,
+            ("Option", "3"),
+            id="other-3d-dual-model",
+        ),
+        pytest.param(
+            "CBDO485TWME/1-S",
+            "DUALTECH",
+            PROGRAM_TYPE_WASH_AND_DRY,
+            DRY_TARGET_IRON_DRY,
+            120,
+            ("Option", "3"),
+            id="other-dualtech-interface",
+        ),
+    ],
+)
+async def test_cbdo485twme_start_drying_parameter(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    model: str,
+    interface: str,
+    program_type: str,
+    target: str,
+    delay: int,
+    dry_param: tuple[str, str],
+) -> None:
+    """Compare the full start request with the command verified on Special 49."""
+    special_49 = {
+        "program": {
+            "position": 1,
+            "name": "DUAL_WM_WD_PROGRAM_NAME_SPECIAL_49",
+            "command_parameters": {
+                "selector_position": "1",
+                "selector_position_dry": "7",
+                "program_type": "W",
+                "default_temperature": "40",
+                "maximum_temperature": "40",
+                "default_spin_speed": "800",
+                "maximum_spin_speed": "1400",
+                "dry": "255",
+            },
+        },
+    }
+    raw_status = json.loads(_IDLE_JSON)
+    del raw_status["statusLavatrice"]["PrCode"]
+    entry = await _init_full_control_custom(
+        hass,
+        aioclient_mock,
+        json.dumps(raw_status),
+        {
+            CONF_KEY_DEVICE_MODEL: model,
+            CONF_KEY_INTERFACE_TYPE: interface,
+            CONF_KEY_IS_WASHER_DRYER: True,
+            CONF_KEY_PROGRAMS: [special_49, _HIGH_DRY_WD],
+        },
+    )
+    registry = er.async_get(hass)
+    for unique_id, option in (
+        (UNIQUE_ID_WASH_PROGRAM_TYPE_SELECT, program_type),
+        (UNIQUE_ID_WASH_DRY_SELECT, target),
+    ):
+        entity_id = registry.async_get_entity_id(
+            "select", DOMAIN, unique_id.format(entry.entry_id)
+        )
+        assert entity_id is not None
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": entity_id, "option": option},
+            blocking=True,
+        )
+    delay_id = registry.async_get_entity_id(
+        "number", DOMAIN, UNIQUE_ID_WASH_DELAY_NUMBER.format(entry.entry_id)
+    )
+    assert delay_id is not None
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": delay_id, "value": delay}, blocking=True
+    )
+    start_id = registry.async_get_entity_id(
+        "button", DOMAIN, UNIQUE_ID_WASH_START_BUTTON.format(entry.entry_id)
+    )
+    assert start_id is not None
+    aioclient_mock.get(f"http://{TEST_IP}/http-write.json", status=200, text="")
+    await hass.services.async_call(
+        "button", "press", {"entity_id": start_id}, blocking=True
+    )
+
+    (write,) = [
+        call[1]
+        for call in aioclient_mock.mock_calls
+        if call[1].path == "/http-write.json"
+    ]
+    assert dict(write.query) == {
+        "encrypted": "0",
+        "Write": "1",
+        "Pa": "0",
+        "Sel": "0",
+        "PrNm": "16" if program_type == PROGRAM_TYPE_DRYING else "1",
+        **({"DelMd": "1", "DelVl": "2"} if delay else {"StSt": "1"}),
+        "Stm": "0",
+        dry_param[0]: dry_param[1],
+        "RecipeId": "0",
+        "CheckUpState": "0",
+    }
 
 
 async def test_start_button_sends_command_wd_drying(

@@ -1,0 +1,7 @@
+**
+!requirements.txt
+!requirements-dev.txt
+!requirements.test.txt
+!docker/
+!docker/Dockerfile
+!docker/*.lock

@@ -10,10 +10,27 @@ import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .client import CandyClient
-from .client.model import WashingMachineStatistics, WashingMachineStatus
+from .client.model import MachineState, WashingMachineStatus
+from .helpers import remote_control_enabled
+from .statistics import (
+    CandyDishwasherStatisticsCoordinator,
+    CandyStatisticsCoordinator,
+    CandyWashingStatisticsCoordinator,
+)
+from .telemetry import COMMAND_STATUS_MAX_AGE, STATUS_CACHE_MAX_AGE
+
+__all__ = [
+    "COMMAND_STATUS_MAX_AGE",
+    "STATUS_CACHE_MAX_AGE",
+    "CandyDataUpdateCoordinator",
+    "CandyDishwasherStatisticsCoordinator",
+    "CandyStatisticsCoordinator",
+    "CandyWashingStatisticsCoordinator",
+]
 
 
 class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
@@ -40,25 +57,52 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
         self.status_confirmed = False
         self.last_successful_read: datetime | None = None
         self._last_successful_read_monotonic: float | None = None
+        self.wash_scheduled_start: datetime | None = None
         self.statistics_pending = False
         self._autodose_lock = asyncio.Lock()
         self._desired_detergent: bool | None = None
         self._desired_softener: bool | None = None
 
-    def confirm_status_read(self) -> None:
+    def confirm_status_read(self, status: object) -> None:
         """Record a real, successfully decoded appliance status, never cache."""
         self.last_successful_read = datetime.now(UTC)
         self._last_successful_read_monotonic = time.monotonic()
         self.status_confirmed = True
+        if self.client.delay_in_hours and isinstance(status, WashingMachineStatus):
+            delay = status.delay_value or 0
+            if status.machine_state != MachineState.DELAYED_START_PROGRAMMED:
+                self.wash_scheduled_start = None
+            elif self.wash_scheduled_start is None and delay > 0:
+                # Whole-hour countdown values cannot refine the original start time.
+                self.wash_scheduled_start = self.last_successful_read + timedelta(
+                    minutes=delay
+                )
+
+    @property
+    def status_age(self) -> float | None:
+        """Return the elapsed seconds since the last confirmed device response."""
+        if self._last_successful_read_monotonic is None:
+            return None
+        return time.monotonic() - self._last_successful_read_monotonic
 
     @property
     def status_fresh(self) -> bool:
         """Reject remote commands if an otherwise confirmed read has aged out."""
+        age = self.status_age
         return (
             self.status_confirmed
             and not self.statistics_pending
-            and self._last_successful_read_monotonic is not None
-            and time.monotonic() - self._last_successful_read_monotonic <= 90
+            and age is not None
+            and age <= COMMAND_STATUS_MAX_AGE
+        )
+
+    @property
+    def autodose_available(self) -> bool:
+        """Autodose changes require currently confirmed remote control."""
+        return (
+            self.last_update_success
+            and self.status_fresh
+            and remote_control_enabled(self.data)
         )
 
     def sync_autodose_state(self, status: Any) -> None:
@@ -93,50 +137,42 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
 
     async def async_set_detergent_autodose(self, detergent_on: bool) -> None:
         """Set detergent autodose state."""
-        self._desired_detergent = detergent_on
-        target_soft = self._resolve_target_softener()
-        await self._apply_autodose(detergent_on, target_soft)
+        await self._apply_autodose(detergent_on, None)
 
     async def async_set_softener_autodose(self, softener_on: bool) -> None:
         """Set softener autodose state."""
-        self._desired_softener = softener_on
-        target_det = self._resolve_target_detergent()
-        await self._apply_autodose(target_det, softener_on)
+        await self._apply_autodose(None, softener_on)
 
-    async def _apply_autodose(self, target_det: bool, target_soft: bool) -> None:
+    async def _apply_autodose(
+        self, target_det: bool | None, target_soft: bool | None
+    ) -> None:
         """Apply compound autodose state to hardware with concurrency locking."""
-        if self.data is not None and not isinstance(self.data, WashingMachineStatus):
-            raise ValueError("Autodose is only supported for washing machines.")
-
         async with self._autodose_lock:
+            status = self.data
+            if status is not None and not isinstance(status, WashingMachineStatus):
+                raise ValueError("Autodose is only supported for washing machines.")
+            if status is None or not self.autodose_available:
+                raise HomeAssistantError(
+                    "Autodose is unavailable: refresh appliance status and try again"
+                )
+
             actual_det = (
-                self._desired_detergent
-                if self._desired_detergent is not None
-                else target_det
+                self._resolve_target_detergent() if target_det is None else target_det
             )
             actual_soft = (
-                self._desired_softener
-                if self._desired_softener is not None
-                else target_soft
+                self._resolve_target_softener() if target_soft is None else target_soft
             )
-
-            status = self.data if isinstance(self.data, WashingMachineStatus) else None
-            prior_det = status.detergent_on if status is not None else None
-            prior_soft = status.softener_on if status is not None else None
-
-            if status is not None:
-                status.detergent_on = actual_det
-                status.softener_on = actual_soft
-                self.async_update_listeners()
+            prior_det, prior_soft = status.detergent_on, status.softener_on
+            self._desired_detergent, self._desired_softener = actual_det, actual_soft
+            status.detergent_on, status.softener_on = actual_det, actual_soft
+            self.async_update_listeners()
 
             try:
                 await self.client.set_autodose(actual_det, actual_soft)
                 await self.async_request_refresh()
             except Exception:
-                if status is not None:
-                    status.detergent_on = prior_det
-                    status.softener_on = prior_soft
-                    self.async_update_listeners()
+                status.detergent_on, status.softener_on = prior_det, prior_soft
+                self.async_update_listeners()
                 self._desired_detergent = (
                     bool(prior_det) if prior_det is not None else None
                 )
@@ -144,39 +180,3 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
                     bool(prior_soft) if prior_soft is not None else None
                 )
                 raise
-
-
-class CandyWashingStatisticsCoordinator(
-    DataUpdateCoordinator[WashingMachineStatistics | None]
-):
-    """Coalesce concurrent explicit statistics requests and await the fresh read.
-
-    Maintenance completion consumers need the result, not a debounced request
-    that may return before another caller has finished updating the data.
-    """
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        logger: logging.Logger,
-        name: str,
-        update_interval: timedelta,
-        update_method: Callable[[], Any],
-    ) -> None:
-        super().__init__(
-            hass,
-            logger,
-            name=name,
-            update_interval=update_interval,
-            update_method=update_method,
-        )
-        self._request_lock = asyncio.Lock()
-        self._refresh_generation = 0
-
-    async def async_request_refresh(self) -> None:
-        """Wait for a refresh instead of reading stale data after debouncing."""
-        generation = self._refresh_generation
-        async with self._request_lock:
-            if generation == self._refresh_generation:
-                await self.async_refresh()
-                self._refresh_generation += 1

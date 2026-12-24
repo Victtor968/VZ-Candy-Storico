@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.candy.client.model import DishwasherStatus
 from custom_components.candy.const import (
@@ -129,6 +129,8 @@ async def test_diagnostics_with_client_all_endpoints(hass):
                     "WiFiStatus": "1",
                     "OptMsk1": "128",
                     "FillR": "80",
+                    "Ssid": "private-network-test-only",
+                    "Authorization": "private-value-test-only",
                 }
             },
             "http-getStatistics.json": {
@@ -157,6 +159,9 @@ async def test_diagnostics_with_client_all_endpoints(hass):
     assert "http-read.json" in endpoints
     assert "http-config.json" not in endpoints
     assert "http-getStatistics.json" in endpoints
+    assert endpoints["http-read.json"]["statusLavatrice"]["Ssid"] == "**REDACTED**"
+    assert "private-network-test-only" not in repr(result)
+    assert "private-value-test-only" not in repr(result)
 
     # Verify sensitive data redacted in config_entry
     config_entry_diag = result["config_entry"]
@@ -244,7 +249,9 @@ async def test_diagnostics_client_exception_handling(hass):
 
     client = MagicMock()
     client.fetch_all_endpoints = AsyncMock(
-        side_effect=RuntimeError("Connection timeout")
+        side_effect=RuntimeError(
+            "Connection timeout: http://192.0.2.1/private-test-value"
+        )
     )
 
     coordinator = MagicMock()
@@ -260,7 +267,9 @@ async def test_diagnostics_client_exception_handling(hass):
     result = await async_get_config_entry_diagnostics(hass, entry)
 
     assert "error" in result["endpoints"]
-    assert "Connection timeout" in result["endpoints"]["error"]
+    assert result["endpoints"]["error"] == "Failed to fetch endpoints: RuntimeError"
+    assert "192.0.2.1" not in repr(result)
+    assert "private-test-value" not in repr(result)
     assert result["dissection"]["status"] == "Live telemetry unavailable for dissection"
 
 
@@ -354,7 +363,7 @@ async def test_diagnostics_dataclass_serialization(hass):
 
 
 async def test_diagnostics_arbitrary_object_serialization(hass):
-    """Test diagnostics serializes arbitrary objects via str()."""
+    """Expose the type of an arbitrary object without its free-form text."""
     entry = MockConfigEntry(domain=DOMAIN, unique_id="diag-str-obj", data={})
     entry.add_to_hass(hass)
 
@@ -372,7 +381,8 @@ async def test_diagnostics_arbitrary_object_serialization(hass):
     }
 
     result = await async_get_config_entry_diagnostics(hass, entry)
-    assert result["coordinator_data"] == "custom_str_representation"
+    assert result["coordinator_data"] == {"type": "CustomObject"}
+    assert "custom_str_representation" not in repr(result)
 
 
 async def test_diagnostics_dishwasher_happy_path_with_dissection(hass):

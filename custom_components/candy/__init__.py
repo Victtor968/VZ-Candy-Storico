@@ -12,7 +12,6 @@ from typing import Any, cast
 from urllib.parse import quote, urlencode
 
 import aiohttp
-import async_timeout
 from homeassistant.components.persistent_notification import (
     async_create as pn_async_create,
     async_dismiss as pn_async_dismiss,
@@ -59,7 +58,6 @@ from .const import (
     CONF_KEY_CHECKUP_LAST_RESULT,
     CONF_KEY_CHECKUP_PENDING,
     CONF_KEY_CHECKUP_SCHEDULE,
-    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_IS_DISHWASHER,
     CONF_KEY_IS_TUMBLE_DRYER,
@@ -128,7 +126,11 @@ from .const import (
     UNIQUE_ID_WASHING_MACHINE,
     UNIQUE_ID_WINE_COOLER,
 )
-from .coordinator import CandyDataUpdateCoordinator, CandyWashingStatisticsCoordinator
+from .coordinator import (
+    CandyDataUpdateCoordinator,
+    CandyDishwasherStatisticsCoordinator,
+    CandyWashingStatisticsCoordinator,
+)
 from .helpers import (
     cycles_remaining,
     get_appliance_error_notification_strings,
@@ -137,6 +139,9 @@ from .helpers import (
     localized_notification_text,
     restore_last_known_statistics as _restore_last_known_statistics,
 )
+from .model_profiles import DEFAULT_WASHER_PROFILE, washer_model_profile
+from .statistics import async_update_checkup_baseline
+from .telemetry import TransientStatusWindow, active_poll_interval
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -154,9 +159,7 @@ _OFF_INFERRED_STATES = {
 }
 
 # Poll fast while the machine is unreachable (synthetic OFF) so wakeup is detected quickly.
-# Default to 60 s; the verified washer gets faster reads only during a cycle.
 SCAN_INTERVAL_ACTIVE = timedelta(seconds=60)
-SCAN_INTERVAL_ACTIVE_TESTED_WASHER = timedelta(seconds=20)
 SCAN_INTERVAL_RESTING = timedelta(seconds=20)
 SCAN_INTERVAL_RESTING_DISHWASHER = timedelta(seconds=60)
 MAX_CONSECUTIVE_TIMEOUTS = 3
@@ -216,14 +219,7 @@ def _restore_last_known_status(
     | WineCoolerStatus
     | None
 ):
-    """Try to reconstruct the last known device status from HA's entity registry and state machine.
-
-    HA restores entity states from the recorder database on startup, so even before
-    the integration successfully polls the device, we can read the last persisted state.
-    This allows the integration to load gracefully when the device is offline at startup.
-
-    Returns a minimal synthetic "Off" status object if restoration succeeds, else None.
-    """
+    """Infer a synthetic offline status from the registered appliance entity type."""
     registry = er.async_get(hass)
 
     # Map each "main" unique_id to a factory for a synthetic offline status
@@ -388,21 +384,17 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     interface_type = config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
 
     session = async_get_clientsession(hass)
-    # This washer-dryer firmware reports RemTime in minutes, unlike the
-    # seconds-based washing-machine protocol used by other models.
-    remaining_time_in_minutes = (
-        str(interface_type or "").strip().upper() == "3D_DUAL"
-        and str(config_entry.data.get(CONF_KEY_DEVICE_MODEL, "")).strip().upper()
-        == "CBDO485TWME/1-S"
-    )
+    profile = washer_model_profile(config_entry.data)
     client = CandyClient(
         session,
         ip_address,
         encryption_key,
         use_encryption,
-        interface_type,
-        remaining_time_in_minutes=remaining_time_in_minutes,
-        strict_legacy_statistics_prepare=remaining_time_in_minutes,
+        profile.interface_type or interface_type,
+        remaining_time_in_minutes=profile.remaining_time_in_minutes,
+        delay_in_hours=profile.delay_in_hours,
+        idle_delay_sentinel=profile.idle_delay_sentinel,
+        strict_legacy_statistics_prepare=profile.strict_legacy_statistics_prepare,
     )
 
     @callback
@@ -414,10 +406,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
 
     await er.async_migrate_entries(hass, config_entry.entry_id, _migrate_unique_ids)
 
-    # Attempt to restore the last known status from HA's entity registry + state machine.
-    # HA persists entity states in its recorder database and restores them on startup,
-    # so we can read the last known device type and pre-populate last_known_status.
-    # This allows the integration to load gracefully even when the device is offline.
+    # A registered entity identifies the appliance type even before it responds.
+    # Use an unconfirmed offline status so an existing entry can load without it.
     last_known_status = _restore_last_known_status(hass, config_entry.entry_id)
     if last_known_status is not None:
         _LOGGER.debug(
@@ -426,20 +416,20 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         )
 
     consecutive_timeouts = 0
+    transient_status_window = TransientStatusWindow()
 
     async def update_status():
         nonlocal last_known_status, consecutive_timeouts
         # Inhibit coordinator poll while write operation or post-command settling delay is active
         entry_data_dict = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
-        if (
-            entry_data_dict.get(DATA_KEY_WRITE_PENDING, 0) > 0
-            and last_known_status is not None
-        ):
+        if entry_data_dict.get(DATA_KEY_WRITE_PENDING, 0) > 0:
             _LOGGER.debug(
                 "Skipping coordinator poll for %s: write operation pending", ip_address
             )
             coordinator.status_confirmed = False
-            return last_known_status
+            if last_known_status is not None:
+                return last_known_status
+            raise UpdateFailed("Status read deferred: appliance command pending")
 
         prev_state = getattr(last_known_status, "machine_state", None)
         is_already_off = prev_state in (MachineState.OFF, WineCoolerState.OFF)
@@ -453,24 +443,15 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             # Use a single attempt (no backoff) when we can fall back to a cached Off status —
             # retrying a connection error against an offline device just wastes time at startup.
             fetch = client.status() if can_infer_off else client.status_with_retry()
-            async with async_timeout.timeout(poll_timeout):
+            async with asyncio.timeout(poll_timeout):
                 status = await fetch
-                coordinator.confirm_status_read()
-                _LOGGER.debug("Fetched status: %s", status)
+                coordinator.confirm_status_read(status)
+                _LOGGER.debug("Fetched appliance status (%s)", type(status).__name__)
                 last_known_status = status
                 consecutive_timeouts = 0
-                coordinator.update_interval = (
-                    SCAN_INTERVAL_ACTIVE_TESTED_WASHER
-                    if remaining_time_in_minutes
-                    and isinstance(status, WashingMachineStatus)
-                    and status.machine_state
-                    in {
-                        MachineState.RUNNING,
-                        MachineState.PAUSED,
-                        MachineState.DELAYED_START_SELECTION,
-                        MachineState.DELAYED_START_PROGRAMMED,
-                    }
-                    else SCAN_INTERVAL_ACTIVE
+                transient_status_window.reset()
+                coordinator.update_interval = active_poll_interval(
+                    profile, status, SCAN_INTERVAL_ACTIVE
                 )
                 coordinator.sync_autodose_state(status)
                 return status
@@ -479,8 +460,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             # A reply proves that the appliance is reachable, not that it is
             # off or that the cached telemetry is current.
             consecutive_timeouts = 0
-            if last_known_status is not None:
+            cache_valid = transient_status_window.can_reuse(coordinator.status_age)
+            if last_known_status is not None and cache_valid:
                 return last_known_status
+            last_known_status = None
             raise UpdateFailed(str(err)) from err
         except (TimeoutError, aiohttp.ClientError) as err:
             coordinator.status_confirmed = False
@@ -576,7 +559,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             coordinator.statistics_pending = True
             try:
                 coordinator.async_update_listeners()
-                async with async_timeout.timeout(40):
+                async with asyncio.timeout(40):
                     stats = cast(
                         WashingMachineStatistics,
                         await client.statistics_with_retry(),
@@ -629,18 +612,18 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                                 f"Appliance returned total_cycles={stats.total_cycles}, but stored baselines indicate at least {max_baseline}; "
                                 "ignoring transient reading."
                             )
+                    stats_coordinator.statistics_prepare_rejected = False
+                    stats_coordinator.confirm_statistics_read(stats)
                     last_known_statistics = stats
                     return stats
-            except CandyStatisticsPrepareRejected as err:
-                # The appliance answered the preparation request; this does not
-                # invalidate a still-fresh, independently confirmed status read.
-                # Never advance the telemetry timestamp or fabricate counters.
-                if last_known_statistics is not None:
-                    _LOGGER.warning(
-                        "Statistics preparation rejected; returning last known value."
+            except CandyStatisticsPrepareRejected:
+                # A firmware response is not a transport failure or a new counter.
+                if not stats_coordinator.statistics_prepare_rejected:
+                    _LOGGER.info(
+                        "Appliance rejected statistics preparation; preserving any confirmed counters"
                     )
-                    return last_known_statistics
-                raise UpdateFailed(str(err)) from err
+                stats_coordinator.statistics_prepare_rejected = True
+                return last_known_statistics
             except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as err:
                 coordinator.status_confirmed = False
                 if last_known_statistics is not None:
@@ -689,8 +672,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             DOMAIN,
             UNIQUE_ID_WASH_DRY_TOTAL_CYCLES.format(config_entry.entry_id),
         )
+        # Keep the counters visible when the firmware explicitly rejects preparation.
         if (
-            remaining_time_in_minutes
+            profile.strict_legacy_statistics_prepare
             or stats_coordinator.last_update_success
             or stats_entity_id is not None
             or dry_stats_entity_id is not None
@@ -774,7 +758,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             unsub_dishwasher_warning
         )
 
-        dw_stats_coordinator: DataUpdateCoordinator[DishwasherStatistics] | None = None
+        dw_stats_coordinator: CandyDishwasherStatisticsCoordinator | None = None
         interface_type = config_entry.data.get(CONF_KEY_INTERFACE_TYPE, "")
         if supports_dishwasher_statistics(interface_type):
             last_known_dw_stats = cast(
@@ -809,8 +793,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 domain_data[DATA_KEY_WRITE_PENDING] = (
                     domain_data.get(DATA_KEY_WRITE_PENDING, 0) + 1
                 )
+                coordinator.statistics_pending = True
                 try:
-                    async with async_timeout.timeout(40):
+                    coordinator.async_update_listeners()
+                    async with asyncio.timeout(40):
                         stats = cast(
                             DishwasherStatistics,
                             await client.statistics_with_retry(),
@@ -826,6 +812,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                             )
                             return last_known_dw_stats
                         last_known_dw_stats = stats
+                        assert dw_stats_coordinator is not None
+                        dw_stats_coordinator.confirm_statistics_read(stats)
                         return stats
                 except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as err:
                     if last_known_dw_stats is not None:
@@ -837,8 +825,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                     raise UpdateFailed(f"Error fetching statistics: {err!r}") from err
                 finally:
                     domain_data[DATA_KEY_WRITE_PENDING] -= 1
+                    coordinator.statistics_pending = False
+                    coordinator.async_update_listeners()
 
-            dw_stats_coordinator = DataUpdateCoordinator(
+            dw_stats_coordinator = CandyDishwasherStatisticsCoordinator(
                 hass,
                 _LOGGER,
                 name=f"{DOMAIN}_dishwasher_statistics",
@@ -1161,7 +1151,7 @@ def _register_full_checkup_listener(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     coordinator: DataUpdateCoordinator[Any],
-    stats_coordinator: DataUpdateCoordinator[WashingMachineStatistics | None] | None,
+    stats_coordinator: CandyWashingStatisticsCoordinator | None,
     client: CandyClient,
 ) -> Callable[[], None]:
     """Register a coordinator listener that handles Full Check-up completion."""
@@ -1250,37 +1240,9 @@ def _register_full_checkup_listener(
                     # and the actual statistics refresh before using its data.
                     if reset_task is not None:
                         await reset_task
-                    await stats_coordinator.async_request_refresh()
-                    total: int | None = None
-                    if (
-                        stats_coordinator.data is not None
-                        and stats_coordinator.data.total_cycles > 0
-                    ):
-                        total = stats_coordinator.data.total_cycles
-                    else:
-                        restored = cast(
-                            WashingMachineStatistics | None,
-                            _restore_last_known_statistics(hass, entry_id, False),
-                        )
-                        if restored is not None and restored.total_cycles > 0:
-                            total = restored.total_cycles
-
-                    current_baseline = config_entry.data.get(
-                        CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
+                    await async_update_checkup_baseline(
+                        hass, config_entry, stats_coordinator, _LOGGER
                     )
-                    if total is not None and total > 0 and total >= current_baseline:
-                        new_entry_data = dict(config_entry.data)
-                        new_entry_data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] = total
-                        hass.config_entries.async_update_entry(
-                            config_entry, data=new_entry_data
-                        )
-                        stats_coordinator.async_update_listeners()
-                    elif total is not None and total < current_baseline:
-                        _LOGGER.warning(
-                            "Ignoring cycle count %s lower than current baseline %s",
-                            total,
-                            current_baseline,
-                        )
 
                 config_entry.async_create_task(
                     hass,
@@ -1357,6 +1319,13 @@ def _register_limescale_listener(
 
                     async def _update_baseline() -> None:
                         await stats_coordinator.async_request_refresh()
+                        if (
+                            getattr(
+                                stats_coordinator, "statistics_prepare_rejected", False
+                            )
+                            is True
+                        ):
+                            return  # Do not advance maintenance baselines from rejected statistics.
                         total: int | None = None
                         if (
                             stats_coordinator.data is not None
@@ -1473,6 +1442,20 @@ def _register_appliance_error_listener(
         unknown_err_msg = "Unknown washing machine error code: %s"
     lang = config_entry.data.get(CONF_KEY_PROGRAM_LANGUAGE, hass.config.language)
 
+    profile = (
+        washer_model_profile(config_entry.data)
+        if appliance_type == "washer"
+        else DEFAULT_WASHER_PROFILE
+    )
+
+    def _log_unknown_error(code: int) -> None:
+        if code in profile.unverified_error_codes:
+            _LOGGER.info(
+                "%s firmware error code %s: meaning unverified", profile.model, code
+            )
+        else:
+            _LOGGER.warning(unknown_err_msg, code)
+
     initial_error = _extract_error_code(coordinator.data)
     prev_error: list[int | None] = [initial_error]
 
@@ -1484,13 +1467,15 @@ def _register_appliance_error_listener(
             title, message = notif_strings
             pn_async_create(hass, message, title=title, notification_id=notif_id)
         else:
-            _LOGGER.warning(unknown_err_msg, initial_error)
+            _log_unknown_error(initial_error)
 
     def _on_status_update() -> None:
         status = coordinator.data
         if status is None:
             return
         curr_error = _extract_error_code(status)
+        if profile.preserve_error_on_missing_read and curr_error is None:
+            return
         prior_error = prev_error[0]
         prev_error[0] = curr_error
 
@@ -1505,7 +1490,7 @@ def _register_appliance_error_listener(
                 title, message = notif_strings
                 pn_async_create(hass, message, title=title, notification_id=notif_id)
             else:
-                _LOGGER.warning(unknown_err_msg, curr_error)
+                _log_unknown_error(curr_error)
         elif prior_error is not None and prior_error > 0:
             pn_async_dismiss(hass, notif_id)
 
@@ -1776,7 +1761,7 @@ def _register_dishwasher_checkup_listener(
     config_entry: ConfigEntry,
     coordinator: DataUpdateCoordinator[Any],
     client: CandyClient,
-    stats_coordinator: DataUpdateCoordinator[DishwasherStatistics] | None = None,
+    stats_coordinator: CandyDishwasherStatisticsCoordinator | None = None,
 ) -> Callable[[], None]:
     """Register a coordinator listener that handles dishwasher Check-up completion."""
     initial = cast(DishwasherStatus | None, coordinator.data)
@@ -1829,7 +1814,10 @@ def _register_dishwasher_checkup_listener(
             hass.config_entries.async_update_entry(config_entry, data=new_data)
             coordinator.async_update_listeners()
 
-            needs_reset = status.remote_control
+            needs_reset = (
+                status.remote_control
+                and config_entry.data.get(CONF_KEY_MODE) == MODE_FULL_CONTROL
+            )
             if needs_reset or stats_coordinator is not None:
 
                 async def _handle_dishwasher_checkup_completion() -> None:
@@ -1851,40 +1839,9 @@ def _register_dishwasher_checkup_listener(
                             )
 
                     if stats_coordinator is not None:
-                        await stats_coordinator.async_request_refresh()
-                        total: int | None = None
-                        if stats_coordinator.data is not None:
-                            total = stats_coordinator.data.total_cycles
-                        else:
-                            restored = cast(
-                                DishwasherStatistics | None,
-                                _restore_last_known_statistics(hass, entry_id, True),
-                            )
-                            if restored is not None:
-                                total = restored.total_cycles
-
-                        current_baseline = config_entry.data.get(
-                            CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP, 0
+                        await async_update_checkup_baseline(
+                            hass, config_entry, stats_coordinator, _LOGGER
                         )
-                        if (
-                            total is not None
-                            and total > 0
-                            and total >= current_baseline
-                        ):
-                            new_entry_data = dict(config_entry.data)
-                            new_entry_data[CONF_KEY_MAINTENANCE_LAST_FULL_CHECKUP] = (
-                                total
-                            )
-                            hass.config_entries.async_update_entry(
-                                config_entry, data=new_entry_data
-                            )
-                            stats_coordinator.async_update_listeners()
-                        elif total is not None and total < current_baseline:
-                            _LOGGER.warning(
-                                "Ignoring cycle count %s lower than current baseline %s",
-                                total,
-                                current_baseline,
-                            )
 
                 config_entry.async_create_background_task(
                     hass,

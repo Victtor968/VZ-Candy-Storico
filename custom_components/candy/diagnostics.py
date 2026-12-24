@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
@@ -20,6 +19,7 @@ from .const import (
     DATA_KEY_STATS_COORDINATOR,
     DOMAIN,
 )
+from .diagnostics_privacy import EXTRA_PRIVATE_KEYS, redact_data, sanitize_endpoints
 from .dissector import dissect_telemetry
 
 TO_REDACT = {
@@ -55,7 +55,7 @@ TO_REDACT = {
     "serial_number",
     "sn",
     "SN",
-}
+} | EXTRA_PRIVATE_KEYS
 
 
 def _serialize_data(data: Any) -> Any:
@@ -66,7 +66,7 @@ def _serialize_data(data: Any) -> Any:
         return asdict(data)
     if isinstance(data, dict):
         return data
-    return str(data)
+    return {"type": type(data).__name__}
 
 
 async def async_get_config_entry_diagnostics(
@@ -86,11 +86,13 @@ async def async_get_config_entry_diagnostics(
         try:
             endpoints = await client.fetch_all_endpoints()
         except Exception as err:
-            endpoints = {"error": f"Failed to fetch endpoints: {err!r}"}
+            endpoints = {"error": f"Failed to fetch endpoints: {type(err).__name__}"}
     else:
         endpoints = {"status": "Client not initialized"}
 
     # 2. Perform deep telemetry dissection if read payload is present
+    # Decoded registers also carry copies of values from the original payload.
+    endpoints = sanitize_endpoints(endpoints, TO_REDACT)
     read_payload = endpoints.get("http-read.json")
     if (
         isinstance(read_payload, dict)
@@ -156,4 +158,4 @@ async def async_get_config_entry_diagnostics(
         "dissection": dissection,
     }
 
-    return async_redact_data(diag_data, TO_REDACT)
+    return redact_data(diag_data, TO_REDACT)

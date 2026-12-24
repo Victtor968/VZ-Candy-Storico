@@ -1,30 +1,35 @@
-"""Global fixtures for integration_blueprint integration."""
+"""Shared fixtures for the Candy integration."""
 
-# Fixtures allow you to replace functions with a Mock object. You can perform
-# many options via the Mock to reflect a particular behavior from the original
-# function that you want to see without going through the function's actual logic.
-# Fixtures can either be passed into tests as parameters, or if autouse=True, they
-# will automatically be used across all tests.
-#
-# Fixtures that are defined in conftest.py are available across all tests. You can also
-# define fixtures within a particular test file to scope them locally.
-#
-# pytest_homeassistant_custom_component provides some fixtures that are provided by
-# Home Assistant core. You can find those fixture definitions here:
-# https://github.com/MatthewFlamm/pytest-homeassistant-custom-component/blob/master/pytest_homeassistant_custom_component/common.py
-#
-# See here for more info: https://docs.pytest.org/en/latest/fixture.html (note that
-# pytest includes fixtures OOB which you can use as defined on this page)
 from __future__ import annotations
 
 from collections.abc import Generator
+from importlib import import_module
+from importlib.util import find_spec
+import sys
 from typing import Any
 from unittest.mock import patch
 
 from aiolimiter import AsyncLimiter
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 import pytest
 
-pytest_plugins = "pytest_homeassistant_custom_component"
+# The fixture provider for HA 2025.10 exports the same helpers under its old name.
+if find_spec("pytest_homeassistant") is None:
+    for suffix in ("", ".common", ".test_util", ".test_util.aiohttp"):
+        sys.modules[f"pytest_homeassistant{suffix}"] = import_module(
+            f"pytest_homeassistant_custom_component{suffix}"
+        )
+
+
+@pytest.fixture
+def hass(hass: HomeAssistant) -> HomeAssistant:
+    """Use the supported device/entity ID format expected by existing tests."""
+    if hasattr(er, "EntityNamePart"):
+        er.async_get(hass).async_update_settings(
+            entity_id_parts=[er.EntityNamePart.DEVICE, er.EntityNamePart.ENTITY]
+        )
+    return hass
 
 
 # This fixture enables loading custom integrations in all tests.

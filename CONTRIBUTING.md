@@ -9,25 +9,56 @@ Thanks for helping with this integration! Every bug report, test on a new applia
 
 ## Development setup
 
+The [CI and release guide](docs/ci.md) lists the versions, checks, coverage
+gate and release conditions. For the Docker-based checks, run `make ci`.
+
+For a local virtual environment, use Python 3.13 or 3.14. `make setup`
+installs development and test dependencies and enables pre-commit hooks.
+
 ```bash
-make setup               # create the venv and install all dependencies
-make pre-commit-install  # run the checks automatically on every commit
+make setup
+make check
 ```
 
-Before opening a pull request, please run:
+If `python3` points at a different version, select the interpreter explicitly
+when you create the environment, for example `VZ_CANDY_PYTHON=python3.14 make setup`.
+`make check` runs linting, formatting checks, type checking and tests in that
+environment. `make test` and `make test-coverage` both report and enforce
+coverage. `make ci` runs the full checks in both Docker environments
+and includes Hassfest.
 
-```bash
-make lint   # ruff + ty type checking
-make test   # all tests
-```
-
-All checks must pass. If you add a feature or fix a bug, please add or update the tests.
+`make develop` starts a local Home Assistant instance on
+`127.0.0.1:8123` using this checkout's `config/` folder. Use a separate
+development instance and test data. `make clean` also removes the local `venv/`;
+run `make setup` again after cleaning.
 
 ## Pull requests
 
 - Keep each pull request small and about one thing.
 - Explain what you changed and why, in simple words.
-- If you tested on a real appliance, write the model in the pull request.
+- Record the commit and Home Assistant version. Identify simulated checks,
+  observations on hardware and the specific appliance model. For a delayed
+  program, report whether the request was confirmed, cancelled or ran to completion.
+
+## Appliance compatibility changes
+
+Keep firmware-specific settings in
+[model_profiles.py](custom_components/candy/model_profiles.py) and document the
+exact model and interface. The CBDO485TWME/1-S profile controls telemetry units,
+delayed-start timing, polling, error and statistics reporting, and combined-cycle
+drying targets. Telemetry can use exact appliance metadata or the eligible
+local read-only option. The command builder requires exact metadata and checks
+that the selected program and drying target support the combined cycle.
+
+Test the matched model, a different model with the same interface, and
+the local read-only selection. Use the appliance's confirmed state to
+validate a programming change. [CBDO test record](docs/collaudo-cbdo.md)
+
+For changes shared across appliances, list the affected families in the
+pull request. For command availability, cover the allowed path, rejection
+and recovery after a fresh poll for each affected family. Record which
+cases used simulated replies and which ran on physical hardware.
+[Shared command checks](docs/remote-control.md#telemetry-and-command-failures)
 
 ## Using AI tools
 

@@ -12,7 +12,8 @@ body:
     id: versions
     attributes:
       label: Integration & Home Assistant Versions
-      placeholder: "e.g. Candy vX.Y.Z (HACS/Marketplace), Home Assistant 2026.x.x"
+      description: Include the repository and source (manual, HACS or Marketplace), the commit or release, and the Home Assistant version.
+      placeholder: "e.g. VZ-Candy 125d47f (manual), Home Assistant 2026.12.3"
     validations:
       required: true
 
@@ -38,36 +39,25 @@ body:
     id: description
     attributes:
       label: Description & Steps to Reproduce
-      description: Describe what happened, what you expected to happen, and the steps to reproduce it.
+      description: Describe what happened, what you expected, and the steps to reproduce it. For remote commands, include the displayed values and whether the appliance confirmed the program.
     validations:
       required: true
 
   - type: markdown
     attributes:
       value: |
-        ### Required Diagnostics & Logs
-        1. **Home Assistant Diagnostics:** Go to **Settings → Devices & Services → Candy → `⋮` → Download diagnostics** and drag & drop the `.json` file below.
-        2. **Home Assistant Logs:** Paste relevant errors/tracebacks from **Settings → System → Logs**. Debug logging can be enabled by adding:
-           ```yaml
-           logger:
-             logs:
-               custom_components.candy: debug
-           ```
-        3. **`simplyfi.py` (recommended for telemetry or remote control issues):**
-           Download [`tools/simplyfi.py`](https://github.com/bigmoby/home-assistant-candy/blob/main/tools/simplyfi.py) (standalone Python 3 script, no external dependencies) and run:
-           ```bash
-           python3 simplyfi.py <YOUR_APPLIANCE_IP> diagnose
-           # Or for remote control / dial readiness checks:
-           python3 simplyfi.py <YOUR_APPLIANCE_IP> remote
-           ```
+        ### Diagnostics and Logs
+        For a configured appliance, open **Settings → Devices & Services → Candy** and choose **Download diagnostics** in the integration menu.
+        Review the file and remove personal data before attaching it. If setup failed, share the error shown during setup and relevant redacted Home Assistant log lines.
+        Keep passwords, tokens, network addresses, serial numbers and raw captures out of public issues.
 
   - type: textarea
     id: diagnostics
     attributes:
-      label: HA Diagnostics (.json) and/or simplyfi.py Output
-      description: Drag & drop your HA diagnostics `.json` file here, or paste the output from `simplyfi.py`.
+      label: Redacted Home Assistant Diagnostics
+      description: Attach the reviewed JSON if available. If setup failed, describe the error instead.
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: logs

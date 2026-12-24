@@ -9,10 +9,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, load_fixture
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import DOMAIN, _make_off_status
 from custom_components.candy.button import DishwasherMaintResetButton
@@ -552,9 +553,11 @@ async def test_failed_command_releases_buttons(
             "custom_components.candy.client.CandyClient.send_command",
             new_callable=AsyncMock,
             side_effect=aiohttp.ClientError("boom"),
-        ),
+        ) as send,
         patch("custom_components.candy.button.asyncio.sleep", new_callable=AsyncMock),
-        pytest.raises(aiohttp.ClientError),
+        pytest.raises(
+            HomeAssistantError, match="Dishwasher command not confirmed"
+        ) as error,
     ):
         await _call(
             hass,
@@ -568,6 +571,8 @@ async def test_failed_command_releases_buttons(
         )
     await hass.async_block_till_done()
 
+    send.assert_awaited_once()
+    assert isinstance(error.value.__cause__, aiohttp.ClientError)
     assert _state(hass, entry, "button", UNIQUE_ID_DISHWASHER_START_BUTTON) != (
         "unavailable"
     )

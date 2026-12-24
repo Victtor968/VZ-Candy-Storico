@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, patch
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, load_fixture
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.candy import DOMAIN
 from custom_components.candy.client import parse_dish_programs
@@ -525,6 +525,7 @@ async def test_persistent_notification_dishwasher_checkup_lifecycle(
         json.dumps(raw_running),
         extra_config_data={
             CONF_KEY_PROGRAM_LANGUAGE: "en",
+            CONF_KEY_MODE: MODE_FULL_CONTROL,
         },
     )
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]

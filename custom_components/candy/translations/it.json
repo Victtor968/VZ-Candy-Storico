@@ -55,7 +55,8 @@
         "title": "Contatori di manutenzione",
         "description": "L'integrazione può monitorare quando la macchina richiede la pulizia anticalcare e del filtro — in base ai cicli totali di lavaggio, proprio come l'app Simply-Fi.",
         "data": {
-          "maintenance_enabled": "Abilita contatori di manutenzione"
+          "maintenance_enabled": "Abilita contatori di manutenzione",
+          "cbdo485twme_compatibility": "La mia lavasciuga è una Candy CBDO485TWME/1-S"
         }
       },
       "maintenance_types": {
@@ -683,7 +684,8 @@
         "title": "Contatori di manutenzione",
         "description": "L'integrazione può monitorare quando la macchina richiede la pulizia anticalcare e del filtro — in base ai cicli totali di lavaggio, proprio come l'app Simply-Fi.",
         "data": {
-          "maintenance_enabled": "Abilita contatori di manutenzione"
+          "maintenance_enabled": "Abilita contatori di manutenzione",
+          "cbdo485twme_compatibility": "La mia lavasciuga è una Candy CBDO485TWME/1-S"
         }
       },
       "maintenance_types": {

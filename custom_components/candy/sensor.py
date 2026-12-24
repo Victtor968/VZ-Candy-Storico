@@ -19,10 +19,9 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -56,7 +55,6 @@ from .const import (
     CONF_KEY_CHECKUP_ENABLED,
     CONF_KEY_CHECKUP_LAST_DATE,
     CONF_KEY_CHECKUP_LAST_RESULT,
-    CONF_KEY_DEVICE_MODEL,
     CONF_KEY_DOWNLOADABLE_PROGRAMS,
     CONF_KEY_INTERFACE_TYPE,
     CONF_KEY_MAINTENANCE_ENABLED,
@@ -167,6 +165,7 @@ from .const import (
     WASH_OPTION_DURATION_DELTAS_STANDARD,
     WASH_OPTIONS,
 )
+from .coordinator import CandyDataUpdateCoordinator
 from .helpers import (
     cycles_remaining,
     device_info_for,
@@ -180,6 +179,8 @@ from .helpers import (
     supports_autodose,
     wash_device_name,
 )
+from .model_profiles import WasherModelProfile, washer_model_profile
+from .telemetry import confirmed_telemetry_attributes, washer_phase_attributes
 
 
 async def async_setup_entry(
@@ -408,6 +409,32 @@ class CandyBaseSensor(CoordinatorEntity, SensorEntity):
         self.config_id = config_entry.entry_id
 
     @property
+    def _washer_profile(self) -> WasherModelProfile:
+        return washer_model_profile(self.config_entry.data)
+
+    def _track_dependency(self, domain: str, unique_id: str) -> None:
+        """Watch a control that can be registered or renamed after this sensor."""
+        registry = er.async_get(self.hass)
+        prefix = f"{domain}."
+
+        @callback
+        def matches_dependency(data: EventStateChangedData) -> bool:
+            entity_id = data["entity_id"]
+            return entity_id.startswith(
+                prefix
+            ) and entity_id == registry.async_get_entity_id(domain, DOMAIN, unique_id)
+
+        @callback
+        def refresh_sensor(_event: Event[EventStateChangedData]) -> None:
+            self.async_write_ha_state()
+
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, refresh_sensor, event_filter=matches_dependency
+            )
+        )
+
+    @property
     def device_info(self) -> DeviceInfo:
         return device_info_for(
             self.config_entry, self.device_name(), self.suggested_area()
@@ -465,16 +492,15 @@ class CandyWashingMachineSensor(CandyBaseSensor):
     def extra_state_attributes(self) -> Mapping[str, Any]:
         status = cast(WashingMachineStatus, self.coordinator.data)
 
-        last_read = getattr(self.coordinator, "last_successful_read", None)
-        statistics_pending = getattr(self.coordinator, "statistics_pending", False)
-        command_pending = bool(
-            self.hass.data[DOMAIN][self.config_id].get(DATA_KEY_WRITE_PENDING, 0)
-        )
         attributes: dict[str, Any] = {
-            "last_successful_read": last_read.isoformat() if last_read else None,
-            "telemetry_confirmed": getattr(self.coordinator, "status_fresh", False),
-            "statistics_pending": statistics_pending,
-            "command_pending": command_pending and not statistics_pending,
+            **confirmed_telemetry_attributes(
+                self.coordinator,
+                bool(
+                    self.hass.data[DOMAIN][self.config_id].get(
+                        DATA_KEY_WRITE_PENDING, 0
+                    )
+                ),
+            ),
             "program": status.program,
             "temperature": status.temp,
             "spin_speed": status.spin_speed,
@@ -608,16 +634,6 @@ class CandyWashProgramSensor(CandyBaseSensor):
         return "mdi:washing-machine"
 
 
-def _is_verified_cbdo_washer(config_entry: ConfigEntry) -> bool:
-    """Identify the exact washer-dryer with verified firmware limitations."""
-    data = config_entry.data
-    return (
-        str(data.get(CONF_KEY_INTERFACE_TYPE) or "").strip().upper() == "3D_DUAL"
-        and str(data.get(CONF_KEY_DEVICE_MODEL) or "").strip().upper()
-        == "CBDO485TWME/1-S"
-    )
-
-
 class CandyWashCycleStatusSensor(CandyBaseSensor):
     _attr_translation_key = "wash_cycle_status"
 
@@ -638,18 +654,10 @@ class CandyWashCycleStatusSensor(CandyBaseSensor):
 
     @property
     def extra_state_attributes(self) -> Mapping[str, Any]:
-        if not _is_verified_cbdo_washer(self.config_entry):
-            return {}
-        status = cast(WashingMachineStatus | None, self.coordinator.data)
-        if status is None:
-            return {"physical_phase_reliable": False}
-        # This model reported PrPh=2 (Wash) during confirmed physical
-        # centrifugation. Keep the vendor's state for existing automations,
-        # but distinguish it from a physically verified phase.
-        return {
-            "firmware_phase_code": status.program_state.code,
-            "physical_phase_reliable": False,
-        }
+        return washer_phase_attributes(
+            self._washer_profile,
+            cast(WashingMachineStatus | None, self.coordinator.data),
+        )
 
     @property
     def icon(self) -> str:
@@ -817,7 +825,8 @@ class CandyWashErrorSensor(CandyBaseSensor, RestoreSensor):
 
     @property
     def extra_state_attributes(self) -> Mapping[str, Any]:
-        if _is_verified_cbdo_washer(self.config_entry) and self.native_value == 255:
+        unverified_codes = self._washer_profile.unverified_error_codes
+        if unverified_codes and self.native_value in unverified_codes:
             # Observed in normal cycles, but the vendor meaning is undocumented.
             # Preserve the raw numeric code; never treat it as a cleared fault.
             return {"firmware_code_interpretation": "unknown"}
@@ -1189,6 +1198,21 @@ class CandyWashTotalCyclesSensor(CandyBaseSensor, RestoreSensor):
         return self._restored_cycles
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        if (
+            self._washer_profile.strict_legacy_statistics_prepare
+            and getattr(self.coordinator, "statistics_prepare_rejected", False) is True
+        ):
+            return {
+                "statistics_status": (
+                    "firmware_rejected_cached"
+                    if self.native_value is not None
+                    else "firmware_rejected"
+                )
+            }
+        return {}
+
+    @property
     def icon(self) -> str:
         return "mdi:counter"
 
@@ -1239,13 +1263,23 @@ class CandyWashTotalDryingCyclesSensor(CandyBaseSensor, RestoreSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        attrs: dict[str, Any] = {}
         if self.coordinator.data is not None:
             stats = cast(WashingMachineStatistics, self.coordinator.data)
-            return {
-                "cotton_cycles": stats.drying_cotton_cycles,
-                "synthetic_cycles": stats.drying_synthetic_cycles,
-            }
-        return {}
+            attrs.update(
+                cotton_cycles=stats.drying_cotton_cycles,
+                synthetic_cycles=stats.drying_synthetic_cycles,
+            )
+        if (
+            self._washer_profile.strict_legacy_statistics_prepare
+            and getattr(self.coordinator, "statistics_prepare_rejected", False) is True
+        ):
+            attrs["statistics_status"] = (
+                "firmware_rejected_cached"
+                if self.native_value is not None
+                else "firmware_rejected"
+            )
+        return attrs
 
 
 class CandyWashMaintFullCheckupSensor(CandyBaseSensor, RestoreSensor):
@@ -1453,6 +1487,13 @@ class CandyWashEstimatedDurationSensor(CandyBaseSensor):
 
     @property
     def native_value(self) -> StateType:
+        if self._washer_profile.use_reported_delayed_duration:
+            status = cast(WashingMachineStatus, self.coordinator.data)
+            if status.machine_state == MachineState.DELAYED_START_PROGRAMMED:
+                return (
+                    status.remaining_minutes if status.remaining_minutes > 0 else None
+                )
+
         registry = er.async_get(self.hass)
 
         prog_eid = registry.async_get_entity_id(
@@ -1636,24 +1677,15 @@ def _read_delay_minutes(hass, config_id) -> int:
 
 
 class CandyWashScheduledStartSensor(CandyBaseSensor):
-    """Scheduled start: now + delay. Only available when delay > 0 and machine is idle."""
+    """Preview a selected delay and show the start time once programmed."""
 
     _attr_translation_key = "wash_scheduled_start"
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        registry = er.async_get(self.hass)
-        eid = registry.async_get_entity_id(
-            "number", DOMAIN, UNIQUE_ID_WASH_DELAY_NUMBER.format(self.config_id)
+        self._track_dependency(
+            "number", UNIQUE_ID_WASH_DELAY_NUMBER.format(self.config_id)
         )
-        if eid:
-            self.async_on_remove(
-                async_track_state_change_event(self.hass, [eid], self._on_dep_changed)
-            )
-
-    @callback
-    def _on_dep_changed(self, event) -> None:
-        self.async_write_ha_state()
 
     @property
     def available(self) -> bool:
@@ -1666,10 +1698,15 @@ class CandyWashScheduledStartSensor(CandyBaseSensor):
             MachineState.DELAYED_START_PROGRAMMED,
         ):
             return False
-        return _read_delay_minutes(self.hass, self.config_id) > 0
+        return self.native_value is not None
 
     @property
     def native_value(self) -> dt.datetime | None:
+        if self._washer_profile.delay_in_hours:
+            coordinator = cast(CandyDataUpdateCoordinator, self.coordinator)
+            if coordinator.data.machine_state == MachineState.DELAYED_START_PROGRAMMED:
+                return coordinator.wash_scheduled_start
+
         delay = _read_delay_minutes(self.hass, self.config_id)
         if delay <= 0:
             return None
@@ -1695,7 +1732,7 @@ class CandyWashScheduledStartSensor(CandyBaseSensor):
 
 
 class CandyWashScheduledFinishSensor(CandyBaseSensor):
-    """Scheduled finish: now + remaining (RUNNING/PAUSED) or now + delay + duration (IDLE)."""
+    """Estimate the finish from the current program or the reported schedule."""
 
     _attr_translation_key = "wash_scheduled_finish"
 
@@ -1744,18 +1781,7 @@ class CandyWashScheduledFinishSensor(CandyBaseSensor):
 
     @property
     def available(self) -> bool:
-        if not super().available:
-            return False
-        status = cast(WashingMachineStatus, self.coordinator.data)
-        if status.machine_state in (MachineState.RUNNING, MachineState.PAUSED):
-            return (status.remaining_minutes or 0) > 0
-        if status.machine_state in (
-            MachineState.IDLE,
-            MachineState.DELAYED_START_SELECTION,
-            MachineState.DELAYED_START_PROGRAMMED,
-        ):
-            return self._estimated_duration_minutes() is not None
-        return False
+        return super().available and self.native_value is not None
 
     @property
     def native_value(self) -> dt.datetime | None:
@@ -1765,6 +1791,16 @@ class CandyWashScheduledFinishSensor(CandyBaseSensor):
             if remaining <= 0:
                 return None
             return dt_util.now() + dt.timedelta(minutes=remaining)
+        if (
+            status.machine_state == MachineState.DELAYED_START_PROGRAMMED
+            and self._washer_profile.delay_in_hours
+        ):
+            coordinator = cast(CandyDataUpdateCoordinator, self.coordinator)
+            start = coordinator.wash_scheduled_start
+            duration = status.remaining_minutes
+            if start is not None and duration > 0:
+                return start + dt.timedelta(minutes=duration)
+            return None
         if status.machine_state in (
             MachineState.IDLE,
             MachineState.DELAYED_START_SELECTION,
@@ -1850,20 +1886,9 @@ class _CandyWashProgramAttributeSensor(CandyBaseSensor):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        registry = er.async_get(self.hass)
-        eid = registry.async_get_entity_id(
-            "select", DOMAIN, UNIQUE_ID_WASH_PROGRAM_SELECT.format(self.config_id)
+        self._track_dependency(
+            "select", UNIQUE_ID_WASH_PROGRAM_SELECT.format(self.config_id)
         )
-        if eid:
-            self.async_on_remove(
-                async_track_state_change_event(
-                    self.hass, [eid], self._on_program_changed
-                )
-            )
-
-    @callback
-    def _on_program_changed(self, event) -> None:
-        self.async_write_ha_state()
 
     def device_name(self) -> str:
         return wash_device_name(self.config_entry)

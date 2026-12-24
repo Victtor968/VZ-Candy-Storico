@@ -3,7 +3,6 @@
   "name": "Candy",
   "categories": ["appliances_cleaning"],
   "codeowners": [
-    "@Victtor968",
     "@ofalvai",
     "@bigmoby"
   ],
