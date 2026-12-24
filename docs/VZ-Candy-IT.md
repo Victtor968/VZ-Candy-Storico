@@ -93,6 +93,19 @@ confermato torna a zero. [Prove con ritardo di due ore](collaudo-cbdo.md#partenz
 
 ## 4. Plancia Home Assistant
 
+### Schede Lovelace incluse
+
+Il repository propone schede per lavatrici, lavasciuga, asciugatrici e
+lavastoviglie, oltre alle schede dedicate alla manutenzione. La
+[guida alle schede](../dashboard/README.md) descrive il requisito Mushroom,
+l'installazione e l'adattamento degli identificativi delle entità.
+
+<img src="images/dashboard_washing_machine.png" width="360" alt="Scheda Lovelace originale per il controllo di una lavatrice">
+
+*Esempio originale per una lavatrice standard.*
+
+### Plancia personalizzata usata nei collaudi
+
 La plancia utilizzata nel collaudo è una configurazione Lovelace separata dall'integrazione, con:
 
 - stato, fase, minuti residui e parametri impostati;
@@ -102,7 +115,40 @@ La plancia utilizzata nel collaudo è una configurazione Lovelace separata dall'
 - aggiornamento manuale dello stato e monitoraggio di recupero opzionale;
 - assorbimento e consumi rilevati da una presa con misurazione elettrica indipendente.
 
-I sensori di potenza e gli identificativi delle entità sono specifici dell'installazione, non fanno parte del pacchetto Candy. I template della plancia personalizzata non sono ancora distribuiti con il fork. Si possono utilizzare come punto di partenza gli [esempi originali](../dashboard/README.md), adattandoli alle entità effettive e alla lingua. Non confondere l'ora di aggiornamento dell'entità HA con una prova autonoma di comunicazione riuscita.
+I sensori di potenza, le automazioni di recupero e gli identificativi delle
+entità dipendono dall'installazione. I template della plancia personalizzata
+mostrata nelle due schermate seguenti non sono ancora distribuiti con il fork.
+Per le prove sulla CBDO485TWME/1-S si utilizza questa plancia locale.
+Per riconoscere una lettura effettiva del firmware, controllare
+`last_successful_read` e `telemetry_confirmed`.
+
+#### Selezione prima dell'avvio
+
+<img src="images/candy-program-selection-it.png" width="720" alt="Rapido 30 selezionato con lavaggio e asciugatura, 30 gradi, 1400 giri al minuto e Pronto stiro">
+
+*Esempio di selezione Rapido 30 con lavaggio e asciugatura, 30 °C,
+1.400 giri/min e Pronto stiro.*
+
+Controllare il riepilogo delle impostazioni prima di confermare l'avvio.
+Durante il ciclo, la disponibilità dei comandi e i valori effettivi dipendono
+dalle risposte della macchina.
+
+#### Partenza ritardata confermata
+
+<img src="images/candy-delayed-start-it.jpg" width="400" alt="Partenza confermata alle 15:56 per Special 49 con Pronto armadio, durata stimata 3 ore e 19 minuti, pulsante Annulla partenza">
+
+*Esempio di Special 49′ con Pronto armadio, orario di avvio alle 15:56 e
+durata stimata del ciclo di 3 h 19 min.*
+
+L'orario di avvio è calcolato a partire dalla prima lettura del ritardo
+confermato dalla Candy. La durata stimata del ciclo è esposta a parte.
+Il pulsante **Annulla partenza** permette di annullare la programmazione.
+Dopo l'annullamento il ritardo selezionato può rimanere visibile come
+anteprima.
+
+Le due schermate si riferiscono a programmazioni distinte. Per i risultati
+delle prove fisiche già documentate, consultare il
+[verbale del collaudo](collaudo-cbdo.md).
 
 ## 5. Diagnostica e segnalazioni
 
