@@ -17,6 +17,7 @@ from .client import CandyClient
 from .client.model import MachineState, WashingMachineStatistics, WashingMachineStatus
 from .helpers import remote_control_enabled
 
+COMMAND_STATUS_MAX_AGE = 90
 STATUS_CACHE_MAX_AGE = 360
 
 
@@ -80,7 +81,7 @@ class CandyDataUpdateCoordinator(DataUpdateCoordinator[Any]):
             self.status_confirmed
             and not self.statistics_pending
             and age is not None
-            and age <= 90
+            and age <= COMMAND_STATUS_MAX_AGE
         )
 
     @property

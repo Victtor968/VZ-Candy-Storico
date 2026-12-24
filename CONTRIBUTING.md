@@ -54,6 +54,12 @@ Test the matched model, a different model with the same interface, and
 the local read-only selection. Use the appliance's confirmed state to
 validate a programming change. [CBDO test record](docs/collaudo-cbdo.md)
 
+For changes shared across appliances, list the affected families in the
+pull request. For command availability, cover the allowed path, rejection
+and recovery after a fresh poll for each affected family. Record which
+cases used simulated replies and which ran on physical hardware.
+[Shared command checks](docs/remote-control.md#telemetry-and-command-failures)
+
 ## Using AI tools
 
 **Using AI assistants (Claude, Copilot, ChatGPT and others) is absolutely allowed.** Use them as much as you like.

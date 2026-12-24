@@ -86,7 +86,7 @@ async def test_remote_start_blocks_old_telemetry(
     entry_data, entity_id = await _init_remote_button(hass, aioclient_mock, appliance)
     coordinator = entry_data[DATA_KEY_COORDINATOR]
     if stale_by == "age":
-        freezer.tick(timedelta(seconds=91))
+        freezer.tick(timedelta(seconds=90, milliseconds=1))
         assert coordinator.status_confirmed
         # HA still displays the prior availability until listeners refresh.
         assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
@@ -108,6 +108,39 @@ async def test_remote_start_blocks_old_telemetry(
     assert entry_data.get(DATA_KEY_WRITE_PENDING, 0) == 0
     coordinator.async_update_listeners()
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    # A new successful poll restores the real command path.
+    aioclient_mock.clear_requests()
+    status = _IDLE_JSON if appliance == "dryer" else load_fixture(_READY)
+    aioclient_mock.get(_STATUS_URL, text=status)
+    aioclient_mock.get(_WRITE_URL, status=200, json={"response": "SUCCESS"})
+    await coordinator.async_refresh()
+    assert coordinator.status_fresh
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id}, blocking=True
+    )
+    assert len(_writes(aioclient_mock)) == 1
+    assert entry_data[DATA_KEY_WRITE_PENDING] == 0
+
+
+@pytest.mark.parametrize("appliance", ["dryer", "dishwasher"])
+async def test_remote_start_accepts_confirmed_status_at_age_limit(
+    hass, aioclient_mock, freezer, appliance
+):
+    entry_data, entity_id = await _init_remote_button(hass, aioclient_mock, appliance)
+    coordinator = entry_data[DATA_KEY_COORDINATOR]
+    freezer.tick(timedelta(seconds=90))
+    assert coordinator.status_age == 90
+    assert coordinator.status_fresh
+    aioclient_mock.get(_WRITE_URL, status=200, json={"response": "SUCCESS"})
+
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id}, blocking=True
+    )
+    assert len(_writes(aioclient_mock)) == 1
+    assert entry_data[DATA_KEY_WRITE_PENDING] == 0
 
 
 @pytest.mark.parametrize("appliance", ["dryer", "dishwasher"])

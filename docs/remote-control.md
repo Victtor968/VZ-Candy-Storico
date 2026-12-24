@@ -72,6 +72,15 @@ The following controls are available on supported models, depending on appliance
 | Stop on those appliance families | Can use the last known remote state for less than six minutes when that state permits cancellation. On washers, washer-dryers and dishwashers it can wait behind a statistics read. Confirm that the appliance has stopped. |
 | Washer autodose | Requires confirmed telemetry at most 90 seconds old and an enabled remote state. |
 
+The 90-second age limit is a shared VZ-Candy command policy for the regular
+remote cycle buttons and washer autodose. It also applies to appliances
+that use the original project's protocol and have no dedicated model
+profile. If the last confirmed reading expires, the affected controls can
+become unavailable until a successful poll confirms remote control is enabled.
+Tests for standalone dryers and dishwashers exercise this behavior with
+simulated replies. The fork's physical appliance results are recorded per
+revision in the [CBDO485TWME/1-S test record](collaudo-cbdo.md).
+
 The shared client treats HTTP 200 with an explicit `ERROR` or `NO GET` reply
 as a rejected write for these families. Confirm the result from a new
 appliance reading or its display. A successful HTTP exchange alone cannot
